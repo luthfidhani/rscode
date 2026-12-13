@@ -376,13 +376,13 @@ fn cursor_moves_go_by_view_lines() {
     let mut group = editor("aaaa bbbb cccc\nxy", 6);
     let editor = group.active_mut().unwrap();
     editor.set_selections(vec![Selection::caret(Position::new(0, 2))]);
-    editor.move_vertically(true, false);
+    editor.move_vertically(true, false, 1);
     assert_eq!(editor.selection().head, Position::new(0, 7));
-    editor.move_vertically(true, false);
+    editor.move_vertically(true, false, 1);
     assert_eq!(editor.selection().head, Position::new(0, 12));
-    editor.move_vertically(true, false);
+    editor.move_vertically(true, false, 1);
     assert_eq!(editor.selection().head, Position::new(1, 2));
-    editor.move_vertically(false, false);
+    editor.move_vertically(false, false, 1);
     // The leftover column comes back on the longer view line.
     assert_eq!(editor.selection().head, Position::new(0, 12));
     // End stops at the view line's end, then goes to the model line's.
@@ -398,6 +398,22 @@ fn cursor_moves_go_by_view_lines() {
     editor.move_to_line_edge(false, false);
     assert_eq!(editor.selection().head, Position::new(0, 5));
     editor.move_to_line_edge(false, false);
+    assert_eq!(editor.selection().head, Position::new(0, 0));
+}
+
+#[test]
+fn page_moves_count_view_lines() {
+    let mut group = editor("aaaa bbbb cccc\nxy", 6);
+    let editor = group.active_mut().unwrap();
+    editor.set_selections(vec![Selection::caret(Position::new(0, 2))]);
+    editor.move_vertically(true, false, 2);
+    assert_eq!(editor.selection().head, Position::new(0, 12));
+    editor.move_vertically(true, false, 9);
+    assert_eq!(editor.selection().head, Position::new(1, 2));
+    editor.set_selections(vec![Selection::caret(Position::new(1, 1))]);
+    editor.move_vertically(false, false, 2);
+    assert_eq!(editor.selection().head, Position::new(0, 6));
+    editor.move_vertically(false, false, 5);
     assert_eq!(editor.selection().head, Position::new(0, 0));
 }
 

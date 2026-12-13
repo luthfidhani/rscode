@@ -618,24 +618,24 @@ impl OpenEditor {
 
     /// `MoveOperations.vertical` over view lines: keeps the visible column of the view line, plus the leftover,
     /// and goes to the document's edge when there is no view line to go to.
-    fn vertical_in_view(&self, position: Position, row_end: bool, leftover: isize, down: bool) -> (Position, isize, bool) {
+    fn vertical_in_view(&self, position: Position, row_end: bool, leftover: isize, down: bool, count: usize) -> (Position, isize, bool) {
         let view_line = self.position_view_line(position, row_end);
         let segment = self.segment(view_line);
         let visible = self.segment_visible_column(segment, position.column).round() as isize + leftover;
         let last = self.last_shown_position();
         let was_at_edge = if down { position == last } else { position == Position::default() };
         let (moved, moved_end) = match (down, view_line) {
-            (true, line) if line + 1 >= self.view_line_count() => (last, false),
-            (false, 0) => (Position::default(), false),
-            _ => self.segment_column(if down { view_line + 1 } else { view_line - 1 }, visible.max(0) as f32),
+            (true, line) if line + count >= self.view_line_count() => (last, false),
+            (false, line) if line < count => (Position::default(), false),
+            _ => self.segment_column(if down { view_line + count } else { view_line - count }, visible.max(0) as f32),
         };
         let moved_view_line = self.position_view_line(moved, moved_end);
         let moved_visible = self.segment_visible_column(self.segment(moved_view_line), moved.column).round() as isize;
         (moved, if was_at_edge { 0 } else { visible - moved_visible }, moved_end)
     }
 
-    /// `cursorUp`/`cursorDown` with wrapped lines.
-    pub(super) fn move_vertically_in_view(&mut self, down: bool, select: bool) {
+    /// `cursorUp`/`cursorDown` and the page moves with wrapped lines: `count` view lines.
+    pub(super) fn move_vertically_in_view(&mut self, down: bool, select: bool, count: usize) {
         let mut selections = Vec::new();
         let mut leftovers = Vec::new();
         let mut row_ends = Vec::new();
@@ -646,7 +646,7 @@ impl OpenEditor {
                 (false, false) => (selection.start(), false),
                 (false, true) => (selection.end(), false),
             };
-            let (head, leftover, row_end) = self.vertical_in_view(from, from_end, head_leftover, down);
+            let (head, leftover, row_end) = self.vertical_in_view(from, from_end, head_leftover, down, count);
             if row_end {
                 row_ends.push(head);
             }

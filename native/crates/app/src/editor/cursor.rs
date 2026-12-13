@@ -132,20 +132,21 @@ pub fn right(lines: &[String], position: Position) -> Position {
 /// (`leftover`, negative after a jump to the end of the last line), and moves to the document's
 /// edge when there is no line to go to. Lines in `hidden` are folded away and skipped.
 pub fn vertical(lines: &[String], hidden: &[Range<usize>], position: Position, leftover: isize, down: bool, tab_size: usize) -> (Position, isize) {
-    vertical_over_injections(lines, &[], hidden, position, 0, leftover, down, tab_size)
+    vertical_over_injections(lines, &[], hidden, position, 0, leftover, down, 1, tab_size)
 }
 
-/// `vertical` where the visible columns count the `injected` chars of the view line (`position` is `past` of the
-/// ones at its column); a column touching injections goes after them down, before them up (`RightOfInjectedText`,
-/// `LeftOfInjectedText`).
-pub fn vertical_over_injections(lines: &[String], injected: &[InjectedText], hidden: &[Range<usize>], position: Position, past: usize, leftover: isize, down: bool, tab_size: usize) -> (Position, isize) {
+/// `vertical` `count` shown lines over, where the visible columns count the `injected` chars of the view line
+/// (`position` is `past` of the ones at its column); a column touching injections goes after them down, before them
+/// up (`RightOfInjectedText`, `LeftOfInjectedText`).
+pub fn vertical_over_injections(lines: &[String], injected: &[InjectedText], hidden: &[Range<usize>], position: Position, past: usize, leftover: isize, down: bool, count: usize, tab_size: usize) -> (Position, isize) {
     let from = ViewLine::new(lines, injected, position.line);
     let visible = from.visible(from.view_column(position.column, past), tab_size) + leftover;
     let last_line = folding::last_shown_line(lines.len(), hidden);
     let last = Position::new(last_line, line_len(lines, last_line));
     let was_at_edge = if down { position == last } else { position == Position::default() };
     // (position, its visible column before the normalization, how many view columns the normalization moved it back)
-    let (moved, moved_visible, normalized_back) = match folding::shown_neighbour(lines.len(), hidden, position.line, down) {
+    let target = (0..count).try_fold(position.line, |line, _| folding::shown_neighbour(lines.len(), hidden, line, down));
+    let (moved, moved_visible, normalized_back) = match target {
         None if down => {
             let to = ViewLine::new(lines, injected, last_line);
             (last, to.visible(to.view_column(last.column, usize::MAX), tab_size), 0)
