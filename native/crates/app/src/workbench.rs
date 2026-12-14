@@ -2335,7 +2335,7 @@ impl Workbench {
             .text_color(foreground)
             .text_size(px(12.))
             // statusbarpart.css: font-variant-numeric: tabular-nums.
-            .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
+            .font_features(FontFeatures::new([(gpui::FontFeatureTag::expect_valid(*b"tnum"), 1)]))
             // statusbarpart.css: a 1px `statusBar.focusBorder` outline inside the focused part, its bottom corners rounded on macOS.
             .when_some(self.theme.color("statusBar.focusBorder").filter(|_| self.status_bar_focus.is_focused(window) && !self.status_entry_focus.contains_key(&window_id)), |bar, border| {
                 let radius = px(if is_tahoe_or_newer() { 16. } else { 10. });

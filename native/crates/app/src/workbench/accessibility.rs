@@ -570,18 +570,21 @@ pub(crate) fn watch_assistive_apps(cx: &mut gpui::App) {
     use std::sync::atomic::Ordering;
     let (sender, mut changes) = futures::channel::mpsc::unbounded();
     std::thread::spawn(move || {
-        let status = zbus::blocking::Connection::session().and_then(|session| zbus::blocking::Proxy::new(&session, "org.a11y.Bus", "/org/a11y/bus", "org.a11y.Status"));
-        let Ok(status) = status else { return };
-        if status.get_property::<bool>("ScreenReaderEnabled").ok() == Some(true) {
-            SCREEN_READER_ENABLED.store(true, Ordering::Relaxed);
-            drop(sender.unbounded_send(()));
-        }
-        for change in status.receive_property_changed::<bool>("ScreenReaderEnabled") {
-            let Ok(enabled) = change.get() else { continue };
-            if SCREEN_READER_ENABLED.swap(enabled, Ordering::Relaxed) != enabled && sender.unbounded_send(()).is_err() {
-                return;
+        zbus::block_on(async {
+            let Ok(session) = zbus::Connection::session().await else { return };
+            let Ok(status) = zbus::Proxy::new(&session, "org.a11y.Bus", "/org/a11y/bus", "org.a11y.Status").await else { return };
+            if status.get_property::<bool>("ScreenReaderEnabled").await.ok() == Some(true) {
+                SCREEN_READER_ENABLED.store(true, Ordering::Relaxed);
+                drop(sender.unbounded_send(()));
             }
-        }
+            let mut changes = status.receive_property_changed::<bool>("ScreenReaderEnabled").await;
+            while let Some(change) = changes.next().await {
+                let Ok(enabled) = change.get().await else { continue };
+                if SCREEN_READER_ENABLED.swap(enabled, Ordering::Relaxed) != enabled && sender.unbounded_send(()).is_err() {
+                    return;
+                }
+            }
+        });
     });
     cx.spawn(async move |cx| {
         while changes.next().await.is_some() {

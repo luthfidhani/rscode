@@ -52,6 +52,14 @@ fn tab_stops_count_the_injected_chars() {
     assert_eq!(LineLayout::new("a\tb", 4, [(1, 0.5, "")]).char_x(2), 4.5);
 }
 
+/// #482: a line past the model's end (a caller holding another, longer model's line) lays out as an empty line
+/// instead of panicking inside the window procedure.
+#[test]
+fn a_line_past_the_end_lays_out_empty() {
+    let editor = crate::editor::edit::tests::editor("one line", "\n");
+    assert_eq!(editor.line_layout(5886), LineLayout::new("", 4, []));
+}
+
 #[test]
 fn an_injection_moves_with_the_text_typed_before_it() {
     let mut editor = crate::editor::edit::tests::editor("let x = f(1);", "\n");

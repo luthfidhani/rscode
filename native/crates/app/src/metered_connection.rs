@@ -58,19 +58,23 @@ pub fn watch(updates: UnboundedSender<bool>) {
 /// NetworkManager's `Metered` (NMMetered) is `YES` or `GUESS_YES`. Sent first, then on every change.
 #[cfg(target_os = "linux")]
 pub fn watch(updates: UnboundedSender<bool>) {
+    use futures::StreamExt;
     std::thread::spawn(move || {
-        let manager = zbus::blocking::Connection::system().and_then(|system| zbus::blocking::Proxy::new(&system, "org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager", "org.freedesktop.NetworkManager"));
-        let Ok(manager) = manager else { return };
-        let is_metered = |metered: u32| matches!(metered, 1 | 3);
-        if let Ok(metered) = manager.get_property::<u32>("Metered") {
-            drop(updates.unbounded_send(is_metered(metered)));
-        }
-        for change in manager.receive_property_changed::<u32>("Metered") {
-            let Ok(metered) = change.get() else { continue };
-            if updates.unbounded_send(is_metered(metered)).is_err() {
-                return;
+        zbus::block_on(async {
+            let Ok(system) = zbus::Connection::system().await else { return };
+            let Ok(manager) = zbus::Proxy::new(&system, "org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager", "org.freedesktop.NetworkManager").await else { return };
+            let is_metered = |metered: u32| matches!(metered, 1 | 3);
+            if let Ok(metered) = manager.get_property::<u32>("Metered").await {
+                drop(updates.unbounded_send(is_metered(metered)));
             }
-        }
+            let mut changes = manager.receive_property_changed::<u32>("Metered").await;
+            while let Some(change) = changes.next().await {
+                let Ok(metered) = change.get().await else { continue };
+                if updates.unbounded_send(is_metered(metered)).is_err() {
+                    return;
+                }
+            }
+        });
     });
 }
 

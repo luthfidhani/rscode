@@ -1268,7 +1268,7 @@ impl Workbench {
             .justify_center()
             .text_size(px(10.))
             .line_height(px(11.))
-            .font_features(gpui::FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])))
+            .font_features(gpui::FontFeatures::new([(gpui::FontFeatureTag::expect_valid(*b"tnum"), 1)]))
             .bg(self.color("badge.background"))
             .text_color(self.color("badge.foreground"))
             .child(count);

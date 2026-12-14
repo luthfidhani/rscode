@@ -279,7 +279,7 @@ impl Workbench {
     }
 
     /// The menu bar Electron puts under the desktop's title bar on Linux (window.ts `hasNativeMenu`, GTK's menu bar):
-    /// the port's menu bar in a row of its own, as gpui_linux draws no menu bar.
+    /// the port's menu bar in a row of its own, as gpui_platform_linux draws no menu bar.
     pub(super) fn native_menu_bar(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         if !self.has_native_menu() || window.is_fullscreen() {
             return None;
@@ -625,7 +625,7 @@ fn action_item<A: Action + Clone>(label: String, action: A, os_action: Option<Os
     }
 }
 
-/// What GPUI's menus cannot express, set on the AppKit menus gpui_macos `create_menu_bar` built.
+/// What GPUI's menus cannot express, set on the AppKit menus gpui_platform_macos `create_menu_bar` built.
 #[cfg(target_os = "macos")]
 fn fix_up_app_kit_menus() {
     // Test threads have no AppKit menus.
@@ -637,7 +637,7 @@ fn fix_up_app_kit_menus() {
     {
         item.setTitle(&NSString::from_str(&native_label(&main_label("miPreferences", "&&Preferences"))));
     }
-    // Electron's `role: 'window'`; gpui_macos makes only a menu titled "Window" the windows menu.
+    // Electron's `role: 'window'`; gpui_platform_macos makes only a menu titled "Window" the windows menu.
     let title = NSString::from_str(&main_label("mWindow", "Window"));
     let Some(window_menu) = app.mainMenu().and_then(|menu| menu.itemWithTitle(&title)).and_then(|item| item.submenu()) else { return };
     if app.windowsMenu().as_ref() != Some(&window_menu) {

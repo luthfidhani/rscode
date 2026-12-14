@@ -53,6 +53,10 @@ fn trusting_the_window_starts_the_extensions_it_enables_without_a_reload(cx: &mu
     assert_eq!(delta, Some((vec!["port.untrusting".to_owned()], Vec::new())), "`$deltaExtensions` adds what trust enables");
     let methods: Vec<&str> = sent.iter().map(|message| message.method).collect();
     assert!(methods.contains(&"$onDidGrantWorkspaceTrust"), "{methods:?}");
+    // The workbench's configuration does not hold the added extensions' defaults yet: sent after the delta it would
+    // replace the host's, and `git` would read `git.enabled` as unset.
+    let delta_at = sent.iter().position(|message| message.extensions.is_some()).expect("the delta");
+    assert!(methods[..delta_at].contains(&"$acceptConfigurationChanged") && !methods[delta_at..].contains(&"$acceptConfigurationChanged"), "{methods:?}");
     assert!(workbench.read_with(cx, |workbench, _| workbench.workspace_trust.is_trusted()));
     std::fs::remove_dir_all(dir).unwrap();
 }

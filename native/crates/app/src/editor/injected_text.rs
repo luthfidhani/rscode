@@ -354,6 +354,12 @@ impl OpenEditor {
     /// The x of every column of model line `line`.
     pub fn line_layout(&self, line: usize) -> LineLayout {
         let document = self.document();
+        // A caller holding a line of another, longer model (#482: a copy on Windows) gets an empty line, not an index
+        // panic: the panic runs inside the window procedure, where it cannot unwind and aborts the app.
+        if line >= document.lines.len() {
+            report_stale_line(line, document.lines.len());
+            return LineLayout::new("", document.indentation.tab_size, []);
+        }
         let splits = self.hint_splits(line);
         let columns = |index: usize, injection: &InjectedText| {
             let split_padding = |(_, char): &(usize, usize)| -> f32 {
@@ -389,6 +395,22 @@ impl OpenEditor {
             injection.position = tracked(injection.position, start, end, new_end, injection.at_range_start);
         }
         self.injected_text.sort_by_key(|injection| injection.position);
+    }
+}
+
+/// #482: the first line past a model's end in this process, with the backtrace that names its caller, goes to the
+/// window's renderer.log (a Windows release build has no stderr) and to stderr; a render path that keeps asking
+/// does not repeat it every frame.
+fn report_stale_line(line: usize, lines: usize) {
+    static REPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if REPORTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let message = format!("[Editor] line_layout({line}) of a model with {lines} lines; laid out as an empty line (#482).\n{}", std::backtrace::Backtrace::force_capture());
+    eprintln!("{message}");
+    if let Some(user_data) = crate::workbench::command_line::USER_DATA.get() {
+        let file = exthost::session::window_logs_path(user_data).join("renderer.log");
+        let _ = std::fs::OpenOptions::new().create(true).append(true).open(file).and_then(|mut file| std::io::Write::write_all(&mut file, format!("[error] {message}\n").as_bytes()));
     }
 }
 

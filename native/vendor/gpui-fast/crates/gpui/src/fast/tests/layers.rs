@@ -354,7 +354,7 @@ fn translation_moves_every_position_a_primitive_carries() {
 
     let underline = Underline {
         order: 0,
-        pad: 0,
+        wave_thickness: ScaledPixels(1.),
         bounds: sp(1., 2., 3., 4.),
         content_mask: mask,
         color: Hsla::red(),
@@ -530,6 +530,44 @@ impl crate::Render for EmptyView {
     ) -> impl crate::IntoElement {
         crate::Empty
     }
+}
+
+#[crate::test]
+fn ordinary_child_paint_keeps_a_small_stack_with_layers_present(cx: &mut crate::TestAppContext) {
+    use crate::fast::layers::paint::{layer_mut, paint_children};
+    use std::hint::black_box;
+
+    #[inline(never)]
+    fn nested_paint(window: &mut crate::Window, cx: &mut crate::App, depth: usize) -> usize {
+        let stack_byte = 0u8;
+        let address = black_box(&stack_byte) as *const u8 as usize;
+        if depth == 0 {
+            return address;
+        }
+
+        let mut deepest = address;
+        // An opaque id, as a div passes: a constant `None` lets the
+        // optimiser drop the layer branches from this instance.
+        paint_children(window, cx, black_box(None), |window, cx| {
+            deepest = nested_paint(window, cx, depth - 1);
+        });
+        black_box(&stack_byte);
+        deepest
+    }
+
+    let window = cx.add_window(|_, _| EmptyView);
+    cx.update_window(window.into(), |_, window, cx| {
+        layer_mut(window, &crate::GlobalElementId::new(&[]));
+        let stack_byte = 0u8;
+        let outer = black_box(&stack_byte) as *const u8 as usize;
+        let inner = nested_paint(window, cx, 16);
+        let stack_bytes = outer.abs_diff(inner);
+        assert!(
+            stack_bytes < 32 * 1024,
+            "16 ordinary child paint levels used {stack_bytes} stack bytes"
+        );
+    })
+    .unwrap();
 }
 
 #[crate::test]
@@ -2835,6 +2873,43 @@ mod policies {
         assert!(composited, "the layer is composited again");
     }
 
+    #[crate::test]
+    fn a_native_view_placement_noted_inside_keeps_it_off_its_layer(cx: &mut TestAppContext) {
+        if !crate::fast::layers::COMPILED {
+            return;
+        }
+        let handle = page(cx, false);
+        let window = handle.into();
+        // A web view hosted in a child window (gpui-webview on Windows):
+        // moved from its element's prepaint, which a composited frame skips,
+        // leaving it where the content was (gpui-kit#4326).
+        let placed = Rc::new(RefCell::new(Vec::new()));
+        let noted = placed.clone();
+        with_extra(cx, handle, move || {
+            let noted = noted.clone();
+            canvas(
+                move |bounds, window, _| {
+                    window.note_native_view_placement();
+                    noted.borrow_mut().push(bounds.origin.y);
+                },
+                |_, _, _, _| {},
+            )
+            .size(px(50.))
+            .into_any_element()
+        });
+        for step in 0..40 {
+            let delta = if step % 20 < 10 { -20. } else { 20. };
+            placed.borrow_mut().clear();
+            let decision = scroll(cx, window, delta);
+            assert_eq!(decision, Some(Decision::Bypass), "step {step}");
+            assert!(!has_record(cx, window), "step {step}");
+            assert!(
+                !placed.borrow().is_empty(),
+                "step {step}: the view is placed"
+            );
+        }
+    }
+
     /// A web view appearing in content held in a layer is prepainted once
     /// into the layer, under the mask that also covers the overscan, before
     /// the container is kept off its layer. It places its native view within
@@ -2918,6 +2993,61 @@ mod policies {
             assert_eq!(scroll(cx, window, -5.), Some(Decision::Bypass));
             assert!(!has_record(cx, window));
         }
+    }
+
+    /// An animated image asks for no animation frame (see
+    /// `fast::animated_image`): the content holding it stays eligible, is
+    /// composited while the image shows one frame, and is painted again, with
+    /// the image's next frame, in the frame drawn when that one is due.
+    #[crate::test]
+    fn an_animated_image_inside_the_content_keeps_it_eligible(cx: &mut TestAppContext) {
+        use super::super::animated_image::{FRAME_DELAY, gif, run_ready};
+        if !crate::fast::layers::COMPILED {
+            return;
+        }
+        let handle = page(cx, false);
+        let window = handle.into();
+        with_window(cx, window, |window, _| window.activate_window());
+        run_ready(cx);
+        let image = gif(FRAME_DELAY);
+        with_extra(cx, handle, move || {
+            crate::img(image.clone())
+                .id("gif")
+                .size(px(30.))
+                .into_any_element()
+        });
+        promote(cx, window);
+        assert_eq!(scroll(cx, window, -5.), Some(Decision::Composite));
+        let first = layer_sprites(cx, window);
+        assert_eq!(first.len(), 1, "the image is painted into the layer");
+
+        // The frame the image's wake-up draws.
+        frame_after(cx, window, |cx| {
+            cx.executor().advance_clock(FRAME_DELAY);
+            run_ready(cx);
+        });
+        assert_eq!(decision(cx, window), Some(Decision::Repaint));
+        let next = layer_sprites(cx, window);
+        assert_eq!(next.len(), 1);
+        assert_ne!(next, first, "the layer holds the image's next frame");
+        assert_eq!(scroll(cx, window, -5.), Some(Decision::Composite));
+        assert_eq!(layer_sprites(cx, window), next);
+    }
+
+    fn layer_sprites(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<String> {
+        let id = scroller_id(cx, window);
+        with_window(cx, window, |window, _| {
+            let record = window.fast_layers.layers[&id]
+                .record
+                .as_ref()
+                .expect("the layer was painted");
+            let scene = record.content.scene().expect("the layer has one scene");
+            scene
+                .polychrome_sprites
+                .iter()
+                .map(|sprite| format!("{:?}", sprite.bounds.size))
+                .collect()
+        })
     }
 
     #[crate::test]

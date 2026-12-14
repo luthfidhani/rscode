@@ -2,6 +2,7 @@
 !README.md
 !port/assets/icon.png
 !port/assets/screenshot.png
+!port/assets/screenshot-light.png
 !site
 site/node_modules
 site/out

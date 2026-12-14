@@ -151,7 +151,7 @@ impl Workbench {
                 HINT if marker.has_tag(UNNECESSARY) => {
                     let border = self.theme.color("editorUnnecessaryCode.border").filter(|_| self.editor_option(editor, &SHOW_UNUSED));
                     // Accepted platform difference: .squiggly-unnecessary's 2px dashed bottom border is solid: GPUI's quad shader
-                    // leaves a single dashed border wrong at its ends (TODO in gpui_apple shaders.metal).
+                    // leaves a single dashed border wrong at its ends (TODO in gpui_platform_apple shaders.metal).
                     border.map(|border| div().absolute().bottom(px(-2.)).h(px(2.)).left(px(left)).w(px(width)).bg(border).into_any_element())
                 }
                 HINT => Some(hint_decoration(left, width, self.theme.color("editorHint.foreground"), self.theme.color("editorHint.border"))),

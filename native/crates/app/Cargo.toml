@@ -15,14 +15,14 @@ workspace = true
 ghostty_vt = { path = "../ghostty_vt" }
 libc = "0.2"
 anyhow.workspace = true
-base64 = "0.22"
+base64 = "0.23"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 config = { path = "../config" }
 diff = { path = "../diff" }
 exthost = { path = "../exthost" }
 files = { path = "../files" }
 futures = "0.3"
-getrandom = "0.3"
+getrandom = "0.4"
 icu_collator = "2"
 icu_locale_core = "2"
 icu_segmenter = "2"
@@ -35,7 +35,7 @@ icu_normalizer = { version = "2.4", default-features = false, features = ["compi
 serde.workspace = true
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 semver = "1"
-sha2 = "0.10"
+sha2 = "0.11"
 serde_json.workspace = true
 storage = { path = "../storage" }
 regex = "1"
@@ -57,7 +57,7 @@ security-framework = "3"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 # GPUI's version, for the COM interfaces windows-sys lacks.
-windows = { version = "0.61", features = [
+windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Networking_NetworkListManager",
@@ -69,10 +69,10 @@ windows = { version = "0.61", features = [
     "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
 ] }
-# 0.38 is the last on windows 0.61, GPUI's.
-webview2-com = "0.38"
+# 0.39 is on windows 0.62, GPUI's.
+webview2-com = "0.39"
 # GPUI's version; windows' `implement` macro names windows_core.
-windows-core = "0.61"
+windows-core = "0.62"
 # GPUI's version.
 windows-registry = "0.6"
 windows-sys = { version = "0.61", features = [
@@ -104,19 +104,19 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-# The zbus gpui_linux's ashpd and oo7 use.
-zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
-ashpd = { version = "0.13", default-features = false, features = ["async-io", "file_chooser", "global_shortcuts", "raw_handle", "wayland"] }
+# The zbus gpui_platform_linux's ashpd and oo7 use.
+zbus = { version = "6", default-features = false, features = ["default-rt", "proxy", "service"] }
+ashpd = { version = "0.14", default-features = false, features = ["async-io", "file_chooser", "global_shortcuts", "raw_handle", "wayland"] }
 async-openssl = "0.2"
-gdkx11 = "0.18"
-gtk = "0.18"
+gdkx11 = "0.19"
+gtk = "0.19"
 openssl = "0.10"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
-webkit2gtk = { version = "2.0", features = ["v2_40"] }
+webkit2gtk = { version = "3.1", features = ["v2_40"] }
 x11 = { version = "2", features = ["xlib"] }
-# The x11rb and xkbcommon gpui_linux's X11 backend uses.
+# The x11rb and xkbcommon gpui_platform_linux's X11 backend uses.
 x11rb = { version = "0.13", features = ["allow-unsafe-code", "xkb", "xtest"] }
-xkbcommon = { version = "0.8", features = ["x11"] }
+xkbcommon = { version = "0.9", features = ["x11"] }
 
 [build-dependencies]
 embed-resource = "3"

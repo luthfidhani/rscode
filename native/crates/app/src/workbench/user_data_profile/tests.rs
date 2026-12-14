@@ -17,7 +17,7 @@ pub(crate) fn open_window(request: WindowRequest, cx: &mut App) -> WindowHandle<
     let themes = scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap();
     let theme = load_theme(&[themes], "Dark Modern").unwrap();
     let profile = cx.update_global(|service: &mut UserDataProfilesService, _| service.resolve(None, request.profile.name.as_deref(), request.profile.temp, false));
-    cx.open_window(WindowOptions::default(), |_, cx| {
+    cx.open_window_sync(WindowOptions::default(), |_, cx| {
         cx.new(|cx| {
             let mut workbench = Workbench::new(theme, app_root, None, Languages::new(&[]), crate::default_settings(), HostSync::new(std::sync::mpsc::channel().0), cx);
             workbench.set_user_data_profiles(profile, cx);

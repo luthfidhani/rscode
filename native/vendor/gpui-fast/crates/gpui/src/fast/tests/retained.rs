@@ -2956,6 +2956,53 @@ fn a_cached_view_is_built_again_unless_only_cached_views_in_it_changed() {
     nested.assert_full_redraw_draws(&drawn);
 }
 
+/// Replaying a spliced cached view's dependencies keeps both the view itself
+/// and its clean nested views subscribed to the window when an enclosing view
+/// is rebuilt.
+#[test]
+fn a_spliced_cached_view_keeps_its_clean_children_subscribed_to_window() {
+    let mut nested = Nested::new();
+    let (first, second, panel) = (
+        nested.cells[0].clone(),
+        nested.cells[1].clone(),
+        nested.panel.clone(),
+    );
+    let root = nested.window.root(&mut nested.cx).unwrap();
+    let before = nested.builds();
+    nested.cx.update(|cx| {
+        // Rebuild the root so it cannot replay the cached views' dependencies.
+        root.update(cx, |_, cx| cx.notify());
+        first.update(cx, |_, cx| cx.notify());
+    });
+    assert_eq!(
+        nested.builds(),
+        [before[0], before[1], before[2] + 1, before[3], before[4]],
+        "both cached ancestors were spliced around the notified cell"
+    );
+
+    // The test app draws dirty windows as it flushes effects. No manual draw
+    // here: each notification must itself invalidate the window.
+    second.update(&mut nested.cx, |_, cx| cx.notify());
+    assert_eq!(
+        nested.builds(),
+        [
+            before[0],
+            before[1],
+            before[2] + 1,
+            before[3] + 1,
+            before[4]
+        ],
+        "the clean sibling stayed subscribed and spliced the cached ancestors"
+    );
+
+    panel.update(&mut nested.cx, |_, cx| cx.notify());
+    assert_eq!(
+        nested.builds()[..4],
+        [before[0], before[1] + 1, before[2] + 1, before[3] + 1],
+        "the spliced cached parent stayed subscribed"
+    );
+}
+
 struct TextLeaf {
     builds: Rc<Cell<usize>>,
 }
@@ -3078,4 +3125,288 @@ fn adding_fonts_mid_frame_does_not_panic_and_refreshes_next_frame(cx: &mut TestA
         assert_eq!(builds.get(), 3);
     })
     .unwrap();
+}
+
+/// A parent that draws the child as a child of its own node, so the child's
+/// root is handed to `set_children`.
+struct NoKeysParent {
+    child: crate::AnyView,
+    builds: Rc<Cell<usize>>,
+}
+
+impl Render for NoKeysParent {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.builds.set(self.builds.get() + 1);
+        div().size_full().child(self.child.clone())
+    }
+}
+
+/// A record that keeps no keys cannot keep its root. Reusing it hands the
+/// root to `set_children` after the sweep has released it, and Taffy panics.
+/// The guard builds the child again instead, so the third frame is safe.
+#[test]
+fn a_reused_record_with_no_keys_is_built_again() {
+    let mut cx = TestAppContext::single();
+    let child_builds = Rc::new(Cell::new(0));
+    let parent_builds = Rc::new(Cell::new(0));
+    let child = cx.new(|_| Row {
+        label: 0,
+        builds: child_builds.clone(),
+    });
+    let window = cx.add_window({
+        let parent_builds = parent_builds.clone();
+        move |_, _| NoKeysParent {
+            child: child.into(),
+            builds: parent_builds,
+        }
+    });
+    let draw = |cx: &mut TestAppContext| {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+        })
+        .unwrap()
+    };
+    draw(&mut cx);
+    // Force the record this fault writes: a live root with no keys holding it.
+    cx.update_window(window.into(), |_, window, _| {
+        for record in &mut window.rendered_frame.retained.records {
+            if let Some(layout) = record.layout.take() {
+                record.layout = Some(Rc::new(crate::fast::retained::RetainedLayout {
+                    root: layout.root,
+                    keys: Vec::new(),
+                    element_states: layout.element_states.clone(),
+                    text_style: layout.text_style.clone(),
+                    rem_size: layout.rem_size,
+                    parent_layout_key: layout.parent_layout_key,
+                }));
+            }
+        }
+    })
+    .unwrap();
+    for _ in 0..3 {
+        window.update(&mut cx, |_, _, cx| cx.notify()).unwrap();
+        draw(&mut cx);
+    }
+    assert_eq!(child_builds.get(), 2, "the empty record was rebuilt once");
+    assert_eq!(parent_builds.get(), 4, "the parent is built once per frame");
+}
+
+/// A cached view drawn inside a deferred element of another cached view
+/// (kit#4350).
+struct DeferredChild {
+    label: u32,
+    builds: Rc<Cell<usize>>,
+}
+
+impl Render for DeferredChild {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.builds.set(self.builds.get() + 1);
+        // The size tells the frames apart: the test platform draws no glyphs.
+        div()
+            .size(px(100. + self.label as f32))
+            .bg(crate::black())
+            .child(format!("child {}", self.label))
+    }
+}
+
+struct DeferredParent {
+    child: Entity<DeferredChild>,
+    label: u32,
+}
+
+impl Render for DeferredParent {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .child(format!("parent {}", self.label))
+            .child(crate::deferred(
+                crate::anchored().child(
+                    div().size(px(100.)).child(
+                        self.child
+                            .clone()
+                            .cached(StyleRefinement::default().size_full()),
+                    ),
+                ),
+            ))
+    }
+}
+
+struct DeferredRoot {
+    parent: Entity<DeferredParent>,
+    ticks: u32,
+}
+
+impl Render for DeferredRoot {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .child(div().child(format!("tick {}", self.ticks)))
+            .child(
+                self.parent
+                    .clone()
+                    .cached(StyleRefinement::default().size_full()),
+            )
+    }
+}
+
+/// The parent is drawn from the last frame once (and with it what it
+/// deferred), then built again: the cached view inside the deferred element
+/// must not replay what it drew two frames ago (kit#4350).
+#[test]
+fn a_cached_view_in_a_deferred_element_survives_its_parent_being_reused_then_rebuilt() {
+    let mut cx = TestAppContext::single();
+    let builds = Rc::new(Cell::new(0));
+    let window = cx.add_window({
+        let builds = builds.clone();
+        move |_, cx| {
+            let child = cx.new(|_| DeferredChild { label: 0, builds });
+            DeferredRoot {
+                parent: cx.new(|_| DeferredParent { child, label: 0 }),
+                ticks: 0,
+            }
+        }
+    });
+    let (parent, child) = window
+        .update(&mut cx, |root, _, cx| {
+            (root.parent.clone(), root.parent.read(cx).child.clone())
+        })
+        .unwrap();
+    let draw = |cx: &mut TestAppContext| {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            window.describe_rendered_frame()
+        })
+        .unwrap()
+    };
+    let fresh = |cx: &mut TestAppContext| {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            window.describe_rendered_frame()
+        })
+        .unwrap()
+    };
+
+    draw(&mut cx);
+    for round in 1..=3 {
+        // Only the root changes: the parent and its deferred draw are reused.
+        window
+            .update(&mut cx, |root, _, cx| {
+                root.ticks += 1;
+                cx.notify();
+            })
+            .unwrap();
+        draw(&mut cx);
+
+        // The parent alone is built again.
+        parent.update(&mut cx, |parent, cx| {
+            parent.label = round;
+            cx.notify();
+        });
+        let rebuilt = draw(&mut cx);
+        assert_eq!(rebuilt, fresh(&mut cx), "round {round}: parent rebuilt");
+
+        // The parent is reused, the child inside its deferred draw changes.
+        window
+            .update(&mut cx, |root, _, cx| {
+                root.ticks += 1;
+                cx.notify();
+            })
+            .unwrap();
+        draw(&mut cx);
+        let before = builds.get();
+        child.update(&mut cx, |child, cx| {
+            child.label = round;
+            cx.notify();
+        });
+        let changed = draw(&mut cx);
+        assert_eq!(builds.get(), before + 1, "round {round}: child rebuilt");
+        assert_ne!(changed, rebuilt, "round {round}: the child is drawn again");
+        assert_eq!(changed, fresh(&mut cx), "round {round}: child changed");
+    }
+    assert!(builds.get() > 0);
+}
+
+struct DeferredOverlayRoot {
+    child: Entity<DeferredChild>,
+    ticks: u32,
+}
+
+impl Render for DeferredOverlayRoot {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .child(format!("tick {}", self.ticks))
+            .child(crate::deferred(
+                crate::anchored().child(
+                    div().size(px(100.)).child(
+                        self.child
+                            .clone()
+                            .cached(StyleRefinement::default().size_full()),
+                    ),
+                ),
+            ))
+    }
+}
+
+/// A cached view in a deferred draw of a view built every frame is drawn
+/// from its cache while nothing it reads changes, as it is outside a
+/// deferred draw: the frames in between that draw the root from last frame
+/// copy its record along with the deferred draw.
+#[test]
+fn a_cached_view_in_a_deferred_draw_stays_cached_while_its_root_is_rebuilt() {
+    let mut cx = TestAppContext::single();
+    let builds = Rc::new(Cell::new(0));
+    let window = cx.add_window({
+        let builds = builds.clone();
+        move |_, cx| DeferredOverlayRoot {
+            child: cx.new(|_| DeferredChild { label: 0, builds }),
+            ticks: 0,
+        }
+    });
+    let child = window
+        .update(&mut cx, |root, _, _| root.child.clone())
+        .unwrap();
+    let draw = |cx: &mut TestAppContext| {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            window.describe_rendered_frame()
+        })
+        .unwrap()
+    };
+    let fresh = |cx: &mut TestAppContext| {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            window.describe_rendered_frame()
+        })
+        .unwrap()
+    };
+
+    draw(&mut cx);
+    let before = builds.get();
+    for _ in 0..5 {
+        window
+            .update(&mut cx, |root, _, cx| {
+                root.ticks += 1;
+                cx.notify();
+            })
+            .unwrap();
+        // A frame building the root, then one drawing it from last frame.
+        draw(&mut cx);
+        draw(&mut cx);
+    }
+    assert_eq!(builds.get(), before, "the cached child was built again");
+    let reused = draw(&mut cx);
+    assert_eq!(reused, fresh(&mut cx));
+
+    let before = builds.get();
+    child.update(&mut cx, |child, cx| {
+        child.label = 1;
+        cx.notify();
+    });
+    let changed = draw(&mut cx);
+    assert_eq!(builds.get(), before + 1, "the changed child was not built");
+    assert_ne!(changed, reused);
+    assert_eq!(changed, fresh(&mut cx));
 }

@@ -193,7 +193,7 @@ pub fn ui_state(window: &Window, cx: &App) -> UiState {
 pub fn is_minimized(window: &Window) -> bool {
     #[cfg(target_os = "macos")]
     return crate::dialog::app_kit_window(window).is_some_and(|window| window.isMiniaturized());
-    // shortcut: GPUI has no minimized state on Linux, upgrade when gpui_linux exposes one.
+    // shortcut: GPUI has no minimized state on Linux, upgrade when gpui_platform_linux exposes one.
     #[cfg(not(target_os = "macos"))]
     {
         let _ = window;

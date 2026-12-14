@@ -111,7 +111,7 @@ pub fn language_packs_from(installed: &[ScannedExtension]) -> Map<String, Value>
             md5.update(identifier["uuid"].as_str().or(identifier["id"].as_str()).unwrap_or_default());
             md5.update(extension["version"].as_str().unwrap_or_default());
         }
-        pack["hash"] = json!(format!("{:x}", md5.finalize()));
+        pack["hash"] = json!(md5.finalize().iter().map(|byte| format!("{byte:02x}")).collect::<String>());
     }
     packs
 }

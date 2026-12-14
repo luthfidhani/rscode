@@ -28,7 +28,7 @@ test('dependency and license files trigger deps checks', () => {
 });
 
 test('macOS-specific files and CI workflow changes trigger macOS jobs', () => {
-	for (const path of ['native/crates/app/src/webview/macos.rs', 'native/vendor/gpui-fast/crates/gpui_apple/src/lib.rs', 'native/crates/app/build.rs', 'port/AppIcon.icon/icon.json', 'port/product.json', '.github/workflows/ci.yml', 'port/tools/ci-changes']) {
+	for (const path of ['native/crates/app/src/webview/macos.rs', 'native/vendor/gpui-fast/crates/gpui_platform_apple/src/lib.rs', 'native/crates/app/build.rs', 'port/AppIcon.icon/icon.json', 'port/product.json', '.github/workflows/ci.yml', 'port/tools/ci-changes']) {
 		expect(changes(['README.md', path])).toMatchObject({ rust: 'true', macos: 'true' });
 	}
 });

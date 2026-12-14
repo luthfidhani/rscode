@@ -1,27 +1,47 @@
 # Benchmark
 
-RSCode against VS Code 1.150.0 and Zed 1.32.0, all packaged release builds, opening the VS Code 1.148.0 checkout (21627 files, a git repository with its `node_modules`), measured from outside with `port/tools/bench`. Median of 5 runs after one warm-up run per app, runs alternating between the apps, on 2026-12-11.
+RSCode against VS Code 1.150.0 and Zed 1.32.0, all packaged release builds, opening the VS Code 1.150.0 checkout (22408 files by `fd -H -t f`, a git repository with its `node_modules`), measured from outside with `port/tools/bench`. Median of 5 runs after one warm-up run per app, runs alternating between the apps, on 2026-12-14. Two RSCode builds ran in the same rounds: commit 434858bad42 (PR #511, gpui-fast c606fa6 and the latest crates) and the latest release, 1.150.0.1. VS Code and Zed are the same samples in both tables.
 
-| | RSCode | VS Code 1.150.0 | Zed 1.32.0 |
+RSCode at commit 434858bad42:
+
+| | RSCode 434858bad42 | VS Code 1.150.0 | Zed 1.32.0 |
 |---|---|---|---|
-| Window with the folder | 0.83 s | 1.10 s | 1.07 s |
-| Ready (CPU settled) | 1.94 s | 12.57 s | 2.71 s |
-| CPU time until ready | 1.32 s | 9.99 s | 3.23 s |
-| Peak memory (footprint, all processes) | 199 MiB | 1153 MiB | 326 MiB |
-| Peak memory (RSS, all processes) | 339 MiB | 1956 MiB | 564 MiB |
-| Memory at 90 s (footprint, all processes) | 176 MiB | 747 MiB | 185 MiB |
-| of which the extension host | 78 MiB | 113 MiB | - |
-| Memory at 90 s (RSS, all processes) | 270 MiB | 1375 MiB | 143 MiB |
-| Sum of each process's peak footprint | 313 MiB | 1506 MiB | 473 MiB |
-| Sum of each process's peak RSS | 681 MiB | 2501 MiB | 820 MiB |
-| Idle CPU, 60 to 90 s after launch | 0.0 % of a core | 0.3 % of a core | 0.4 % of a core |
-| Quit | 0.14 s | 0.98 s | 0.35 s |
+| Window with the folder | 0.57 s | 0.72 s | 0.66 s |
+| Ready (CPU settled) | 2.27 s | 12.23 s | 2.39 s |
+| CPU time until ready | 1.34 s | 9.17 s | 1.87 s |
+| Peak memory (footprint, all processes) | 223 MiB | 1203 MiB | 162 MiB |
+| Peak memory (RSS, all processes) | 343 MiB | 2024 MiB | 276 MiB |
+| Memory at 90 s (footprint, all processes) | 200 MiB | 716 MiB | 146 MiB |
+| of which the extension host | 76 MiB | 111 MiB | - |
+| Memory at 90 s (RSS, all processes) | 329 MiB | 1690 MiB | 224 MiB |
+| Sum of each process's peak footprint | 369 MiB | 1580 MiB | 255 MiB |
+| Sum of each process's peak RSS | 719 MiB | 2570 MiB | 498 MiB |
+| Idle CPU, 60 to 90 s after launch | 0.7 % of a core | 0.6 % of a core | 0.7 % of a core |
+| Quit | 0.14 s | 1.20 s | 0.28 s |
+
+RSCode 1.150.0.1, the latest release:
+
+| | RSCode 1.150.0.1 | VS Code 1.150.0 | Zed 1.32.0 |
+|---|---|---|---|
+| Window with the folder | 0.56 s | 0.72 s | 0.66 s |
+| Ready (CPU settled) | 2.28 s | 12.23 s | 2.39 s |
+| CPU time until ready | 1.30 s | 9.17 s | 1.87 s |
+| Peak memory (footprint, all processes) | 232 MiB | 1203 MiB | 162 MiB |
+| Peak memory (RSS, all processes) | 342 MiB | 2024 MiB | 276 MiB |
+| Memory at 90 s (footprint, all processes) | 208 MiB | 716 MiB | 146 MiB |
+| of which the extension host | 74 MiB | 111 MiB | - |
+| Memory at 90 s (RSS, all processes) | 329 MiB | 1690 MiB | 224 MiB |
+| Sum of each process's peak footprint | 369 MiB | 1580 MiB | 255 MiB |
+| Sum of each process's peak RSS | 718 MiB | 2570 MiB | 498 MiB |
+| Idle CPU, 60 to 90 s after launch | 0.4 % of a core | 0.6 % of a core | 0.7 % of a core |
+| Quit | 0.13 s | 1.20 s | 0.28 s |
 
 Setup:
 
-- Machine: Mac Studio, Apple M1 Max (10 cores), 32 GB, macOS 27.2.1. The Studio is shared with other build and test jobs: the run waited for a 1-minute load under 10 and started at 7, then the highest 1-minute load average of each run was 8.8 to 24.1 (11.9 at the port's median). Memory pressure was normal (level 1) in all but 2 runs (level 2), the compressor held 4.7 to 17.8 GiB of other processes' memory and swap was 1148 to 1156 MiB.
-- RSCode: `rscode/main` at 21ee1804455, its release build (`cargo gc build --release -p app`) and `port/tools/build-exthost` bundle put into the GitHub release 1.148.0.4 app (`RSCode-1.148.0.4-darwin-arm64.zip`). A `port/tools/package-app` on the Studio has no `node_modules`, so its git extension does not activate (`port/notes.md`, "Zed gate, peak memory").
-- VS Code: the official 1.150.0 darwin-arm64 build from `update.code.visualstudio.com`, started with `--disable-extension GitHub.copilot-chat`: the port leaves Copilot Chat out by decision (`port/notes.md`), so both run the same built-in extensions. The port is VS Code 1.148.0; 1.150.0 is the release out at the time of the run.
+- Machine: Mac Studio, Apple M1 Max (10 cores), 32 GB, macOS 27.2.1. The Studio ran no other build during the run: the highest 1-minute load average of each run was 2.9 to 8.3. Memory pressure was normal (level 1) in every run, the compressor held 3.0 to 3.4 GiB and swap was 0.
+- RSCode 434858bad42: the GitHub release 1.150.0.1 app (`RSCode-1.150.0.1-darwin-arm64.zip`) with its binary and `out-exthost/bootstrap-exthost.js` replaced by the commit's release build (`cargo gc build --release -p app`) and `port/tools/build-exthost` bundle, signed again ad hoc. A `port/tools/package-app` on the Studio has no `node_modules`, so its git extension does not activate (`port/notes.md`, "Zed gate, peak memory").
+- RSCode 1.150.0.1: the GitHub release app as downloaded.
+- VS Code: the official 1.150.0 darwin-arm64 build in `/Applications/Visual Studio Code.app`, started with `--disable-extension GitHub.copilot-chat`: the port leaves Copilot Chat out by decision (`port/notes.md`), so both run the same built-in extensions.
 - Zed: the official 1.32.0 darwin-aarch64 build in `/Applications/Zed.app`, started by `port/tools/bench-zed`: AI features, updates and telemetry off.
 - All: default settings except `"chat.disableAIFeatures": true` (without it VS Code opens its Copilot sign-in dialog on every start of a fresh profile and keeps a core busy drawing it), `--disable-workspace-trust` for RSCode and VS Code (otherwise both open the folder in Restricted Mode, without git and most extensions), an empty extensions folder, and one user data folder per app for all its runs, so caches are warm after the warm-up.
 
@@ -37,39 +57,37 @@ Memory, plainly:
 
 Read with care:
 
-- The times are from a loaded machine: `port/tools/bench-check.ts` takes no time result above a load of 10. Each app has a slow run: RSCode's first (window 2.91 s, ready 7.82 s), VS Code's first (ready 21.68 s), Zed's second (ready 6.68 s). All stay in the samples.
-- RSS at 90 s is bimodal in all three apps, by about 130 MiB in RSCode and Zed (RSCode 128 to 320, Zed 141 to 270), not traced; the compressor held 5 to 18 GiB of other jobs' memory, so macOS taking resident pages back is the likely cause. Footprint at 90 s does not move with it (RSCode 175 to 181 MiB, Zed 169 to 192).
-- VS Code 1.150.0's ready is 12.31 to 12.72 s in 4 runs; 1.148.0 measured 4.58 to 16.02 s in the earlier run (this file's git history).
-- Zed's sums of process peaks jump in 2 runs (727 and 820 MiB footprint against 466 to 473), which process was not traced. Its peak at one instant does not move with it.
+- Ready is bimodal in both RSCode builds, about 1.1 s or 2.8 s (434858bad42: 1.09 to 2.87, 1.150.0.1: 1.13 to 2.82), so its median moves with how many runs land on the slow side; not traced. CPU time until ready does not move with it (1.32 to 1.37 s, 1.24 to 1.41 s).
+- Zed is ahead of RSCode on every memory row in this run: `bun port/tools/bench-check.ts run.tsv <rscode app> zed` fails the 6 memory metrics for both RSCode builds, while every metric is within `port/budgets.json`. The 2026-12-11 run opened the 1.148.0 checkout on a loaded machine (load 9 to 24), where Zed measured 326 MiB peak footprint; this one is not comparable to it.
+- 434858bad42 against 1.150.0.1: within the samples' spread on every row; peak footprint 223 against 232 MiB, idle CPU 0.7 against 0.4 %.
 
 Samples (s, %, MiB), in run order:
 
-| metric | RSCode | VS Code 1.150.0 | Zed 1.32.0 |
-|---|---|---|---|
-| window | 2.91 1.69 0.83 0.82 0.82 | 3.21 1.01 1.19 1.10 1.05 | 1.07 2.78 0.84 1.44 0.59 |
-| ready | 7.82 2.85 1.40 1.94 1.94 | 21.68 12.35 12.57 12.72 12.31 | 2.71 6.68 2.48 3.87 1.69 |
-| CPU until ready | 2.16 1.55 1.32 1.30 1.26 | 12.38 8.88 9.36 10.37 9.99 | 3.23 4.29 3.10 3.77 2.71 |
-| idle CPU | 0.1 0.0 0.0 0.0 0.1 | 0.4 0.3 0.3 0.2 0.1 | 0.3 0.4 0.4 0.4 0.3 |
-| peak footprint | 197 198 202 199 199 | 1210 1145 1139 1153 1160 | 325 318 335 354 326 |
-| peak RSS | 340 328 340 339 334 | 1630 1961 1956 1774 1996 | 580 564 553 634 563 |
-| footprint at 90 s | 181 176 181 176 175 | 843 698 747 756 701 | 169 185 191 184 192 |
-| extension host | 78 78 78 72 73 | 125 109 113 125 111 | - |
-| RSS at 90 s | 128 270 184 317 320 | 658 1672 1256 1375 1662 | 141 143 142 261 270 |
-| sum of process peak footprints | 305 313 317 312 314 | 1516 1497 1506 1534 1504 | 466 727 469 820 473 |
-| sum of process peak RSS | 647 672 697 681 695 | 2223 2501 2509 2414 2525 | 808 1259 806 1412 820 |
-| quit | 0.58 0.12 0.12 0.14 0.22 | 1.00 0.95 0.98 1.61 0.67 | 0.48 0.33 0.34 0.39 0.35 |
-| memory pressure level | 1 2 1 1 1 | 1 1 1 1 1 | 2 1 1 1 1 |
-| compressor | 14133 17701 5747 9402 7779 | 14400 8658 5460 11638 6953 | 17829 4850 8432 8312 6199 |
-| swap used | 1156 1156 1156 1156 1148 | 1156 1156 1156 1148 1148 | 1156 1156 1156 1148 1148 |
-| 1-minute load | 12.4 9.7 11.3 13.9 11.9 | 24.1 8.8 9.1 17.1 19.6 | 19.7 10.2 14.3 18.4 9.5 |
+| metric | RSCode 434858bad42 | RSCode 1.150.0.1 | VS Code 1.150.0 | Zed 1.32.0 |
+|---|---|---|---|---|
+| window | 0.57 0.51 0.56 0.64 0.57 | 0.56 0.43 0.54 0.61 0.62 | 0.74 0.51 0.72 2.26 0.69 | 0.63 0.69 0.89 0.63 0.66 |
+| ready | 2.27 1.09 2.87 1.79 2.29 | 1.13 2.78 2.82 2.28 1.23 | 12.35 11.56 12.23 13.48 11.89 | 2.39 2.41 2.12 2.39 2.41 |
+| CPU until ready | 1.34 1.32 1.36 1.37 1.32 | 1.30 1.24 1.37 1.41 1.27 | 9.17 8.96 9.27 9.42 9.12 | 1.87 1.84 2.10 1.88 1.83 |
+| idle CPU | 0.7 0.9 0.8 0.3 0.6 | 0.4 0.4 0.3 0.7 0.6 | 0.6 0.7 0.2 0.6 0.8 | 0.4 0.7 0.4 0.7 0.8 |
+| peak footprint | 222 226 222 224 223 | 234 226 235 232 224 | 1237 1203 1171 1147 1283 | 161 162 162 165 160 |
+| peak RSS | 340 348 343 342 345 | 345 342 343 339 341 | 2070 2024 2014 1981 2055 | 275 277 266 280 276 |
+| footprint at 90 s | 200 209 197 210 200 | 208 212 200 205 210 | 720 715 713 716 721 | 146 147 129 147 145 |
+| extension host | 76 76 74 75 76 | 74 78 76 73 74 | 111 112 111 111 111 | - |
+| RSS at 90 s | 329 331 330 329 329 | 329 329 331 327 326 | 1686 1604 1695 1690 1727 | 224 194 225 225 223 |
+| sum of process peak footprints | 364 374 370 369 364 | 374 369 363 368 369 | 1598 1572 1579 1580 1614 | 257 251 298 253 255 |
+| sum of process peak RSS | 719 724 733 703 715 | 724 724 718 703 706 | 2603 2570 2560 2551 2608 | 502 478 595 491 498 |
+| quit | 0.13 0.14 0.14 0.14 0.14 | 0.14 0.07 0.13 0.14 0.12 | 1.20 0.46 1.28 1.23 0.46 | 0.27 0.34 0.29 0.28 0.28 |
+| memory pressure level | 1 1 1 1 1 | 1 1 1 1 1 | 1 1 1 1 1 | 1 1 1 1 1 |
+| compressor | 3228 3028 3135 3078 3056 | 3202 2965 3118 3075 3376 | 3087 3082 3053 3071 3358 | 3073 3148 3099 3065 3314 |
+| swap used | 0 0 0 0 0 | 0 0 0 0 0 | 0 0 0 0 0 | 0 0 0 0 0 |
+| 1-minute load | 4.6 4.7 4.0 5.8 3.7 | 4.8 2.9 4.2 5.5 8.3 | 3.8 3.8 4.0 5.9 5.6 | 3.3 5.0 5.3 5.9 3.9 |
 
-To rerun, on the Studio, with the release app unpacked in `/tmp/rel` and its binary and `out-exthost/bootstrap-exthost.js` replaced by the branch's, and the VS Code build unpacked in `/tmp/vscode` (add `COLD=1` for cold starts):
+To rerun, on the Studio, with the release app unpacked in `/tmp/bench-rel` and a copy in `/tmp/bench-branch` whose binary and `out-exthost/bootstrap-exthost.js` are the commit's (add `COLD=1` for cold starts):
 
 ```
-A=/tmp/rel/RSCode.app/Contents
-FOLDER=$HOME/Developer/vscode-ref-1.148.0 SETTINGS='{"chat.disableAIFeatures": true}' \
-APPS="rscode=$A/MacOS/rscode;vscode=\"/tmp/vscode/Visual Studio Code.app/Contents/MacOS/Code\" --disable-extension GitHub.copilot-chat;zed=port/tools/bench-zed \"\$BENCH_DATA\" \"\$FOLDER\"" \
+FOLDER=$HOME/Developer/vscode-ref-1.150.0 SETTINGS='{"chat.disableAIFeatures": true}' \
+APPS="rscode-branch=/tmp/bench-branch/RSCode.app/Contents/MacOS/rscode;rscode-1.150.0.1=/tmp/bench-rel/RSCode.app/Contents/MacOS/rscode;vscode=\"/Applications/Visual Studio Code.app/Contents/MacOS/Code\" --disable-extension GitHub.copilot-chat;zed=port/tools/bench-zed \"\$BENCH_DATA\" \"\$FOLDER\"" \
 port/tools/bench > run.tsv
 ```
 
-The run against VS Code 1.148.0 with 7f83fce8753 (peak footprint 488 MiB), the earlier memory-only numbers (milestones 1 and 2: an idle empty window, a dev build of the reference) and the snapshot-only numbers before peaks were measured are in this file's git history.
+The 2026-12-11 run (rscode/main 21ee1804455 against VS Code 1.150.0 and Zed 1.32.0 on the 1.148.0 checkout), the run against VS Code 1.148.0 with 7f83fce8753 (peak footprint 488 MiB), the earlier memory-only numbers (milestones 1 and 2: an idle empty window, a dev build of the reference) and the snapshot-only numbers before peaks were measured are in this file's git history.

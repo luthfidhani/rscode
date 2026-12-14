@@ -190,7 +190,11 @@ impl Workbench {
             #[cfg(unix)]
             let listing = std::process::Command::new("lsof").args(["-nP", "-iTCP", "-sTCP:LISTEN"]).output().ok()?;
             #[cfg(windows)]
-            let listing = std::process::Command::new("netstat").arg("-ano").output().ok()?;
+            let listing = {
+                let mut command = std::process::Command::new("netstat");
+                exthost::hide_console(&mut command);
+                command.arg("-ano").output().ok()?
+            };
             let listing = String::from_utf8_lossy(&listing.stdout).into_owned();
             let line = listing.lines().find(|line| line.contains(&port) && !line.trim().is_empty())?;
             let pid = capture_pid(line)?;

@@ -1824,7 +1824,7 @@ impl Workbench {
     pub(super) fn editor_wheel(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let (x, y) = match event.delta {
             ScrollDelta::Pixels(delta) => (f32::from(delta.x) / 40., f32::from(delta.y) / 40.),
-            ScrollDelta::Lines(delta) => (delta.x, delta.y),
+            ScrollDelta::Lines(delta) | ScrollDelta::Pages(delta) => (delta.x, delta.y),
         };
         if self.active_editor_option(&MOUSE_WHEEL_ZOOM) {
             let modifiers = event.modifiers;
@@ -1843,7 +1843,7 @@ impl Workbench {
         let fast = event.modifiers.alt;
         let scrolled = match event.delta {
             // scrollableElement.ts: only a physical mouse wheel scrolls smoothly.
-            ScrollDelta::Lines(_) => self.scroll_smoothly(cx, |editor, viewport| {
+            ScrollDelta::Lines(_) | ScrollDelta::Pages(_) => self.scroll_smoothly(cx, |editor, viewport| {
                 editor.scroll_by_wheel(x, y, fast, viewport);
             }),
             ScrollDelta::Pixels(_) => {

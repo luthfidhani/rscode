@@ -20,12 +20,14 @@ use std::{
 };
 
 pub(crate) struct TestWindowState {
+    a11y_callbacks: Option<crate::A11yCallbacks>,
     pub(crate) bounds: Bounds<Pixels>,
     pub(crate) handle: AnyWindowHandle,
     display: Rc<dyn PlatformDisplay>,
     pub(crate) title: Option<String>,
     pub(crate) edited: bool,
     pub(crate) document_path: Option<std::path::PathBuf>,
+    pub(crate) previewed_file: Option<(std::path::PathBuf, Vec<crate::KeybindingKeystroke>)>,
     platform: Weak<TestPlatform>,
     // TODO: Replace with `Rc`
     sprite_atlas: Arc<dyn PlatformAtlas>,
@@ -68,6 +70,7 @@ pub(crate) struct TestWindowState {
     pub(crate) requests: Vec<TestWindowRequest>,
     external_drag_files: Vec<(PathBuf, bool)>,
     start_external_drag_result: bool,
+    pub(crate) fast_popup_host: crate::fast::beyond_window::test_host::TestPopupHost,
 }
 
 /// A window operation the platform carries out, recorded by the test window (`VisualTestContext::window_requests`).
@@ -105,6 +108,23 @@ impl HasDisplayHandle for TestWindow {
 }
 
 impl TestWindow {
+    #[cfg(feature = "bench-support")]
+    pub(crate) fn take_gpu_stats(&self) -> anyhow::Result<crate::GpuStats> {
+        match self.0.lock().renderer.as_mut() {
+            Some(renderer) => renderer.take_gpu_stats(),
+            None => Err(crate::GpuStatsUnsupported.into()),
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn simulate_accessibility_activation(&self) {
+        let callbacks = self.0.lock().a11y_callbacks.take();
+        if let Some(callbacks) = callbacks {
+            (callbacks.activation)();
+            self.0.lock().a11y_callbacks = Some(callbacks);
+        }
+    }
+
     pub(crate) fn new(
         handle: AnyWindowHandle,
         params: WindowParams,
@@ -117,7 +137,8 @@ impl TestWindow {
             None => Arc::new(HeadlessAtlas::default()),
         };
         Self(Rc::new(Mutex::new(TestWindowState {
-            bounds: params.bounds,
+            a11y_callbacks: None,
+            bounds: params.window_bounds.get_bounds(),
             display,
             platform,
             handle,
@@ -126,6 +147,7 @@ impl TestWindow {
             title: Default::default(),
             edited: false,
             document_path: None,
+            previewed_file: None,
             should_close_handler: None,
             close_callback: None,
             hit_test_window_control_callback: None,
@@ -165,6 +187,7 @@ impl TestWindow {
             requests: Vec::new(),
             external_drag_files: Vec::new(),
             start_external_drag_result: false,
+            fast_popup_host: Default::default(),
         })))
     }
     pub fn simulate_close(&self) {
@@ -397,6 +420,10 @@ impl TestWindow {
 }
 
 impl PlatformWindow for TestWindow {
+    fn a11y_init(&self, callbacks: crate::A11yCallbacks) {
+        self.0.lock().a11y_callbacks = Some(callbacks);
+    }
+
     fn visual_viewport_bounds(&self) -> Bounds<Pixels> {
         let state = self.0.lock();
         state
@@ -545,6 +572,18 @@ impl PlatformWindow for TestWindow {
 
     fn set_document_path(&self, path: Option<&std::path::Path>) {
         self.0.lock().document_path = path.map(|p| p.to_path_buf());
+    }
+
+    fn can_preview_files(&self) -> bool {
+        true
+    }
+
+    fn preview_file(
+        &self,
+        path: &std::path::Path,
+        dismiss_keystrokes: Vec<crate::KeybindingKeystroke>,
+    ) {
+        self.0.lock().previewed_file = Some((path.to_path_buf(), dismiss_keystrokes));
     }
 
     fn show_character_palette(&self) {
@@ -721,6 +760,10 @@ impl PlatformWindow for TestWindow {
 
     fn as_test(&mut self) -> Option<&mut TestWindow> {
         Some(self)
+    }
+
+    fn popup_host(&self) -> Option<&dyn crate::fast::beyond_window::PlatformPopupHost> {
+        crate::fast::beyond_window::test_host::host(self)
     }
 
     #[cfg(target_os = "windows")]

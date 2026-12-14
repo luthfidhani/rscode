@@ -48,12 +48,15 @@ pub fn schema_changes(before: &[(String, String)], after: &[(String, String)]) -
     (!changed.is_empty()).then(|| serde_json::json!({ "created": [], "changed": changed, "deleted": [] }))
 }
 
-/// Every `vscode://schemas/*` id with its content.
+/// Every `vscode://schemas/*` id with its content, to tell which changed (`schema_changes`). Not the content that is
+/// served: the generated schemas are left uncompressed, as compressing them only to compare them took most of the time.
 pub fn schema_contents(settings: &Settings) -> Vec<(String, String)> {
     let mut ids: Vec<String> = REFERENCED_SCHEMAS.iter().map(|(id, _)| id.to_string()).collect();
     ids.extend([KEYBINDINGS_SCHEMA_ID.to_string(), INLINE_COMPLETION_PROVIDERS_SCHEMA_ID.to_string()]);
-    ids.extend(settings_schemas(&settings.registry, in_workspace(settings)).into_iter().map(|(id, _)| id.to_string()));
-    ids.into_iter().map(|id| (id.clone(), schema_content(settings, &id))).collect()
+    let mut contents: Vec<(String, String)> = ids.into_iter().map(|id| (id.clone(), schema_content(settings, &id))).collect();
+    // Generated once for all: `schema_content` builds every settings schema to return one.
+    contents.extend(settings_schemas(&settings.registry, in_workspace(settings)).into_iter().map(|(id, schema)| (id.to_string(), schema.to_string())));
+    contents
 }
 
 /// `getSchemaContent`: an unregistered schema is the empty schema.
@@ -98,6 +101,23 @@ mod tests {
         assert_eq!(stat(&settings, &resource, Some("{}".into())).unwrap().file_type, FILE);
         assert_eq!(files::provider_code(&read_file(&settings, &resource, None).unwrap_err()), FILE_NOT_FOUND);
         assert_eq!(files::provider_code(&stat(&settings, &resource, None).unwrap_err()), FILE_NOT_FOUND);
+    }
+
+    /// extensionsFileTemplate.ts `ExtensionsConfigurationSchemaId`: configuration-editing's jsonValidation names it for
+    /// `.vscode/extensions.json`, whose language server stats it before reading.
+    #[test]
+    fn the_extensions_file_schema_is_stated_and_read() {
+        let settings = Settings::load(Registry::with_extensions(&[]), PathBuf::from("/nonexistent/User"), None);
+        let resource = Resource { scheme: "vscode".into(), authority: "schemas".into(), path: "/extensions".into(), query: String::new() };
+        assert_eq!(stat(&settings, &resource, None).unwrap().file_type, FILE);
+        let schema: serde_json::Value = serde_json::from_slice(&read_file(&settings, &resource, None).unwrap()).unwrap();
+        assert_eq!(schema["id"], "vscode://schemas/extensions");
+        assert_eq!(schema["additionalProperties"], false);
+        // getCompressedContent turns the two identical `items` subschemas into one definition.
+        assert_eq!(schema["properties"]["recommendations"]["items"]["$ref"], "#/$defs/_0");
+        assert_eq!(schema["properties"]["unwantedRecommendations"]["items"]["$ref"], "#/$defs/_0");
+        assert_eq!(schema["$defs"]["_0"]["pattern"], "^([a-z0-9A-Z][a-z0-9-A-Z]*)\\.([a-z0-9A-Z][a-z0-9-A-Z]*)$");
+        assert!(schema["properties"]["unwantedRecommendations"].is_object());
     }
 
     #[test]

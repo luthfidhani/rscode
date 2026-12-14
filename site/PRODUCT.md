@@ -42,7 +42,7 @@ Name: RSCode. Tagline in the README: "Visual Studio Code, rebuilt in Rust". App 
 
 ## Evidence on Hand
 
-- The page shows only the icon, the tagline, the downloads and the screenshot (the owner's choice); the evidence below lives in the README.
+- The page follows poo's landing page (the owner's choice): the icon, the tagline with a summary, the downloads, the screenshot on a Mac desktop with a benchmark panel (ready and peak memory), and three paragraphs from the README; the rest of the evidence below lives in the README.
 - Benchmark: opening the VS Code 1.148.0 source (21,627 files), median of 5 runs, RSCode against VS Code 1.150.0 and Zed 1.32.0, in `README.md` under "Benchmark", with the method and raw samples in `port/results/benchmark.md`.
 - Coverage: 442 of 442 covered parts match upstream 1:1, 156 left out on purpose, in `README.md` under "Coverage".
 - Cost of the port: 1,997 agent sessions, 18.7 billion tokens, $10,434, in `README.md` under "Cost".

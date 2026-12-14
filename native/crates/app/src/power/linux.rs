@@ -5,20 +5,21 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, Once};
 
+use futures::StreamExt;
 use futures::channel::mpsc::UnboundedSender;
-use zbus::blocking::{Connection, Proxy};
-use zbus::zvariant::{OwnedFd, OwnedValue};
+use zbus::{Connection, OwnedFd, OwnedVariant, Proxy, block_on};
 
 use super::PowerEvent;
 
-static SYSTEM: LazyLock<Option<Connection>> = LazyLock::new(|| Connection::system().ok());
-static SESSION: LazyLock<Option<Connection>> = LazyLock::new(|| Connection::session().ok());
+// zbus 6 has no blocking API: each call runs in `zbus::block_on`, and zruntime's helper thread runs these connections in between.
+static SYSTEM: LazyLock<Option<Connection>> = LazyLock::new(|| block_on(Connection::system()).ok());
+static SESSION: LazyLock<Option<Connection>> = LazyLock::new(|| block_on(Connection::session()).ok());
 
 const LOGIND: &str = "org.freedesktop.login1";
 const APP_NAME: &str = "Electron";
 
 fn proxy(bus: &'static Option<Connection>, destination: &'static str, path: &'static str, interface: &'static str) -> Option<Proxy<'static>> {
-    Proxy::new(bus.as_ref()?, destination, path, interface).ok()
+    block_on(Proxy::new(bus.as_ref()?, destination, path, interface)).ok()
 }
 
 fn screen_saver() -> Option<Proxy<'static>> {
@@ -32,15 +33,15 @@ fn logind() -> Option<Proxy<'static>> {
 /// powerMonitor.getSystemIdleTime: whole seconds since the last input event, 0 without an idle monitor on the bus.
 pub fn system_idle_time() -> u64 {
     let mutter = proxy(&SESSION, "org.gnome.Mutter.IdleMonitor", "/org/gnome/Mutter/IdleMonitor/Core", "org.gnome.Mutter.IdleMonitor");
-    if let Some(milliseconds) = mutter.and_then(|mutter| mutter.call::<_, _, u64>("GetIdletime", &()).ok()) {
+    if let Some(milliseconds) = mutter.and_then(|mutter| block_on(mutter.call::<_, _, u64>("GetIdletime", &())).ok()) {
         return milliseconds / 1000;
     }
-    screen_saver().and_then(|screen_saver| screen_saver.call::<_, _, u32>("GetSessionIdleTime", &()).ok()).map_or(0, u64::from)
+    screen_saver().and_then(|screen_saver| block_on(screen_saver.call::<_, _, u32>("GetSessionIdleTime", &())).ok()).map_or(0, u64::from)
 }
 
 pub(super) fn screen_locked() -> bool {
     let session = proxy(&SYSTEM, LOGIND, "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session");
-    session.and_then(|session| session.get_property::<bool>("LockedHint").ok()).unwrap_or(false)
+    session.and_then(|session| block_on(session.get_property::<bool>("LockedHint")).ok()).unwrap_or(false)
 }
 
 pub fn thermal_state() -> &'static str {
@@ -50,7 +51,7 @@ pub fn thermal_state() -> &'static str {
 /// powerMonitor.isOnBatteryPower: UPower's `OnBattery`.
 pub fn on_battery_power() -> bool {
     let upower = proxy(&SYSTEM, "org.freedesktop.UPower", "/org/freedesktop/UPower", "org.freedesktop.UPower");
-    upower.and_then(|upower| upower.get_property::<bool>("OnBattery").ok()).unwrap_or(false)
+    upower.and_then(|upower| block_on(upower.get_property::<bool>("OnBattery")).ok()).unwrap_or(false)
 }
 
 /// A ScreenSaver inhibit cookie for `prevent-display-sleep`, a logind `sleep` inhibitor fd for the rest; `None` when
@@ -66,8 +67,8 @@ pub(super) enum Inhibitor {
 pub(super) fn create_assertion(blocker_type: &str) -> Option<Assertion> {
     let reason = "Power save blocker";
     let inhibitor = match blocker_type {
-        "prevent-display-sleep" => screen_saver().and_then(|screen_saver| screen_saver.call("Inhibit", &(APP_NAME, reason)).ok()).map(Inhibitor::ScreenSaver),
-        _ => logind().and_then(|logind| logind.call("Inhibit", &("sleep", APP_NAME, reason, "block")).ok()).map(Inhibitor::Logind),
+        "prevent-display-sleep" => screen_saver().and_then(|screen_saver| block_on(screen_saver.call("Inhibit", &(APP_NAME, reason))).ok()).map(Inhibitor::ScreenSaver),
+        _ => logind().and_then(|logind| block_on(logind.call("Inhibit", &("sleep", APP_NAME, reason, "block"))).ok()).map(Inhibitor::Logind),
     };
     Some(inhibitor)
 }
@@ -76,7 +77,7 @@ pub(super) fn release_assertion(assertion: Assertion) {
     if let Some(Inhibitor::ScreenSaver(cookie)) = assertion
         && let Some(screen_saver) = screen_saver()
     {
-        drop(screen_saver.call::<_, _, ()>("UnInhibit", &(cookie,)));
+        drop(block_on(screen_saver.call::<_, _, ()>("UnInhibit", &(cookie,))));
     }
 }
 
@@ -93,18 +94,25 @@ pub fn watch(events: UnboundedSender<PowerEvent>) {
 }
 
 fn observe_power_events() {
-    let Some(signals) = logind().and_then(|logind| logind.receive_all_signals().ok()) else { return };
-    for message in signals {
-        let header = message.header();
-        let starting = message.body().deserialize::<bool>().unwrap_or(false);
-        let event = match (header.member().map(|member| member.as_str()), starting) {
-            (Some("PrepareForSleep"), true) => "$onDidSuspend",
-            (Some("PrepareForSleep"), false) => "$onDidResume",
-            (Some("PrepareForShutdown"), true) => "$onWillShutdown",
-            _ => continue,
-        };
-        EVENTS.lock().unwrap().retain(|events| events.unbounded_send((event, Vec::new())).is_ok());
-    }
+    let Some(logind) = logind() else { return };
+    block_on(async {
+        let Ok(mut signals) = logind.receive_all_signals().await else { return };
+        while let Some(message) = signals.next().await {
+            dispatch_power_signal(&message);
+        }
+    });
+}
+
+fn dispatch_power_signal(message: &zbus::Message) {
+    let header = message.header();
+    let starting = message.body().deserialize::<bool>().unwrap_or(false);
+    let event = match (header.member().map(|member| member.as_str()), starting) {
+        (Some("PrepareForSleep"), true) => "$onDidSuspend",
+        (Some("PrepareForSleep"), false) => "$onDidResume",
+        (Some("PrepareForShutdown"), true) => "$onWillShutdown",
+        _ => return,
+    };
+    EVENTS.lock().unwrap().retain(|events| events.unbounded_send((event, Vec::new())).is_ok());
 }
 
 /// Chromium's `prefers-reduced-motion` on Linux: GTK's `gtk-enable-animations` off, which the desktop portal's
@@ -119,19 +127,21 @@ pub fn animations_disabled() -> bool {
 pub fn watch_accessibility_display(changed: UnboundedSender<()>) {
     std::thread::spawn(move || {
         let Some(settings) = proxy(&SESSION, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Settings") else { return };
-        let enabled = settings.call::<_, _, OwnedValue>("ReadOne", &(INTERFACE_SETTINGS, ENABLE_ANIMATIONS)).ok().and_then(|value| bool::try_from(value).ok());
-        ANIMATIONS_DISABLED.store(enabled == Some(false), Ordering::Relaxed);
-        let Ok(changes) = settings.receive_signal("SettingChanged") else { return };
-        for message in changes {
-            let Ok((namespace, key, value)) = message.body().deserialize::<(String, String, OwnedValue)>() else { continue };
-            if namespace != INTERFACE_SETTINGS || key != ENABLE_ANIMATIONS {
-                continue;
+        block_on(async {
+            let enabled = settings.call::<_, _, OwnedVariant>("ReadOne", &(INTERFACE_SETTINGS, ENABLE_ANIMATIONS)).await.ok().and_then(|value| bool::try_from(value).ok());
+            ANIMATIONS_DISABLED.store(enabled == Some(false), Ordering::Relaxed);
+            let Ok(mut changes) = settings.receive_signal("SettingChanged").await else { return };
+            while let Some(message) = changes.next().await {
+                let Ok((namespace, key, value)) = message.body().deserialize::<(String, String, OwnedVariant)>() else { continue };
+                if namespace != INTERFACE_SETTINGS || key != ENABLE_ANIMATIONS {
+                    continue;
+                }
+                ANIMATIONS_DISABLED.store(bool::try_from(value).ok() == Some(false), Ordering::Relaxed);
+                if changed.unbounded_send(()).is_err() {
+                    return;
+                }
             }
-            ANIMATIONS_DISABLED.store(bool::try_from(value).ok() == Some(false), Ordering::Relaxed);
-            if changed.unbounded_send(()).is_err() {
-                return;
-            }
-        }
+        });
     });
 }
 

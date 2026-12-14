@@ -143,7 +143,7 @@ impl Workbench {
     /// one point per 5 pixels.
     pub(super) fn terminal_wheel_zoom(&mut self, delta: ScrollDelta) {
         let steps = match delta {
-            ScrollDelta::Lines(lines) => lines.y.signum(),
+            ScrollDelta::Lines(lines) | ScrollDelta::Pages(lines) => lines.y.signum(),
             ScrollDelta::Pixels(pixels) => {
                 let total = self.terminal_view.zoom_remainder + f32::from(pixels.y) / 5.;
                 self.terminal_view.zoom_remainder = total.fract();

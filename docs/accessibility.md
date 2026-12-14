@@ -15,7 +15,7 @@ Accessibility is never cut for size or speed. The section "What a new view provi
 
 ## The accessibility tree
 
-GPUI builds an AccessKit tree from the elements of each frame and hands it to the platform adapter. The guide is the module header of `native/vendor/gpui-fast/crates/gpui/src/_accessibility.rs`.
+GPUI builds an AccessKit tree from the elements of each frame and hands it to the platform adapter. The architecture is the module header of `native/vendor/gpui-fast/crates/gpui/src/window/a11y.rs`; the guide is the Accessibility chapter of the GPUI documentation it links to.
 
 **Invariant:** an element is a node of the tree only when it has an id and a role: `div().id(..).role(Role::Button)`. An element with one of the two missing does not exist for VoiceOver, however it looks.
 

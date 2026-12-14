@@ -1,8 +1,9 @@
 # Vendored crates
 
-`gpui-fast/` holds GPUI crates from https://github.com/longbridge/gpui-fast at f0a91cf952678e4d205da1ec189b6d134e975bcd (base zed a36d4850f3c087bfef8a3552e2e15d72d97efdf4), the commit `native/Cargo.toml` depends on. `[patch."https://github.com/longbridge/gpui-fast"]` points every use of them, the port's and the other gpui-fast crates', at these copies (port/notes.md "GPUI on gpui-fast").
+`gpui-fast/` holds GPUI crates from https://github.com/longbridge/gpui-fast at c606fa619ddeed9fb6b2635a9a3ecba31b70f99e (base zed-industries/gpui b0c463b31c2548c3387f92b499a9b180a73968be), the commit `native/Cargo.toml` depends on. `[patch."https://github.com/longbridge/gpui-fast"]` points every use of them, the port's and the other gpui-fast crates', at these copies (port/notes.md "GPUI on gpui-fast").
 
-- `gpui-fast/crates/gpui`, `gpui_apple`, `gpui_linux`, `gpui_windows`: Apache-2.0 (`gpui-fast/LICENSE`, `gpui-fast/LICENSE-APACHE`, linked from each crate).
+- `gpui-fast/crates/gpui`, `gpui_platform_apple`, `gpui_platform_linux`, `gpui_platform_windows`: Apache-2.0 (`gpui-fast/LICENSE`, `gpui-fast/LICENSE-APACHE`, linked from each crate). gpui-fast renamed `gpui_apple`, `gpui_linux` and `gpui_windows` to these after f0a91cf, the commit vendored before.
+- `gpui-fast/README.md`: gpui-fast's README, which each crate's `README.md` links to.
 - `gpui-fast/assets/fonts`: the fonts the crates embed with `include_bytes!` (OFL, each folder's license file).
 - `gpui-fast/Cargo.toml`: the workspace part of gpui-fast's root manifest, with its path dependencies turned into git dependencies at the same commit, except the vendored crates.
 

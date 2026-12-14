@@ -142,6 +142,23 @@ mod workspace_trust;
 #[cfg(target_os = "linux")]
 mod x11;
 
+/// The display server GPUI's Linux platform picks before it connects: Wayland, then X11, else headless
+/// (gpui_platform_linux `current_platform` and `select_backend`), as gpui's `guess_compositor` did before gpui-fast dropped it.
+#[cfg(target_os = "linux")]
+pub(crate) fn guess_compositor() -> &'static str {
+    let environment = gpui::GraphicalEnvironment::detect();
+    let is_set = |value: &Option<std::ffi::OsString>| value.as_ref().is_some_and(|value| !value.is_empty());
+    if std::env::var_os("GPUI_HEADLESS").is_some() {
+        "headless"
+    } else if is_set(&environment.wayland_display) {
+        "Wayland"
+    } else if is_set(&environment.x11_display) {
+        "X11"
+    } else {
+        "headless"
+    }
+}
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -551,7 +568,7 @@ pub(crate) fn open_window(request: WindowRequest, cx: &mut App) -> anyhow::Resul
     perf::mark("code/willOpenNewWindow");
     perf::mark("code/willCreateCodeWindow");
     let window = {
-        cx.open_window(options, |window, cx| {
+        cx.open_window_sync(options, |window, cx| {
             perf::mark("code/willStartWorkbench");
             cx.new(|cx| {
                 let languages = Languages::new(&extensions);

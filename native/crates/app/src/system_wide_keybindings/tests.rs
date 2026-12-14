@@ -210,17 +210,17 @@ fn xdg_triggers_name_the_modifiers_in_chromium_order() {
 fn portal_binds_the_accelerators_and_reports_activations() {
     use futures::StreamExt as _;
     use std::io::BufRead as _;
-    use zbus::zvariant::{ObjectPath, Value};
+    use zbus::{ObjectPath, Variant};
 
     let Ok(mut daemon) = std::process::Command::new("dbus-daemon").args(["--session", "--nofork", "--print-address=1"]).stdout(std::process::Stdio::piped()).spawn() else { return };
     let mut address = String::new();
     std::io::BufReader::new(daemon.stdout.take().unwrap()).read_line(&mut address).unwrap();
     let address = address.trim().to_string();
     let (bound_sender, bound) = std::sync::mpsc::channel();
-    let portal = zbus::blocking::connection::Builder::address(address.as_str()).unwrap().name("org.freedesktop.portal.Desktop").unwrap().serve_at("/org/freedesktop/portal/desktop", fake_portal::Portal { bound: bound_sender }).unwrap().build().unwrap();
+    let portal = zbus::block_on(zbus::connection::Builder::address(address.as_str()).name("org.freedesktop.portal.Desktop").serve_at("/org/freedesktop/portal/desktop", fake_portal::Portal { bound: bound_sender }).build()).unwrap();
 
     let (sender, mut presses) = futures::channel::mpsc::unbounded();
-    let client = zbus::connection::Builder::address(address.as_str()).unwrap().build();
+    let client = zbus::connection::Builder::address(address.as_str()).build();
     let mut hot_keys = super::HotKeys::Portal(super::linux::PortalShortcuts::new(client, sender));
     assert!(hot_keys.register(&candidate("Ctrl+Alt+K", "ctrl+alt+k", "cmd", None, false)));
 
@@ -228,7 +228,7 @@ fn portal_binds_the_accelerators_and_reports_activations() {
     let description = format!("{} shortcut: Ctrl+Alt+K", crate::product::name_short());
     assert_eq!(shortcuts, vec![("Ctrl+Alt+K".to_string(), description, Some("CTRL+ALT+k".to_string()))]);
     let session = ObjectPath::try_from(session.as_str()).unwrap();
-    portal.emit_signal(None::<&str>, "/org/freedesktop/portal/desktop", "org.freedesktop.portal.GlobalShortcuts", "Activated", &(session, "Ctrl+Alt+K", 0u64, std::collections::HashMap::<&str, Value>::new())).unwrap();
+    zbus::block_on(portal.emit_signal(None::<&str>, "/org/freedesktop/portal/desktop", "org.freedesktop.portal.GlobalShortcuts", "Activated", &(session, "Ctrl+Alt+K", 0u64, std::collections::HashMap::<&str, Variant>::new()))).unwrap();
     let id = futures::executor::block_on(presses.next()).unwrap();
     assert_eq!(hot_keys.accelerator(id), Some("Ctrl+Alt+K"));
     daemon.kill().unwrap();
@@ -241,7 +241,7 @@ mod fake_portal {
 
     use zbus::message::Header;
     use zbus::names::UniqueName;
-    use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
+    use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant, Variant};
 
     pub type Shortcut = (String, String, Option<String>);
 
@@ -263,19 +263,19 @@ mod fake_portal {
             1
         }
 
-        async fn create_session(&self, options: HashMap<String, OwnedValue>, #[zbus(header)] header: Header<'_>, #[zbus(connection)] connection: &zbus::Connection, #[zbus(object_server)] server: &zbus::ObjectServer) -> OwnedObjectPath {
+        async fn create_session(&self, options: HashMap<String, OwnedVariant>, #[zbus(header)] header: Header<'_>, #[zbus(connection)] connection: &zbus::Connection, #[zbus(object_server)] server: &zbus::ObjectServer) -> OwnedObjectPath {
             let sender = header.sender().unwrap();
             let session = format!("/org/freedesktop/portal/desktop/session/{}/{}", client(sender), token(&options, "session_handle_token"));
             server.at(session.as_str(), Session).await.unwrap();
-            respond(connection, sender, &options, HashMap::from([("session_handle", Value::from(ObjectPath::try_from(session).unwrap()))])).await
+            respond(connection, sender, &options, HashMap::from([("session_handle", Variant::from(ObjectPath::try_from(session).unwrap()))])).await
         }
 
-        async fn list_shortcuts(&self, _session: OwnedObjectPath, options: HashMap<String, OwnedValue>, #[zbus(header)] header: Header<'_>, #[zbus(connection)] connection: &zbus::Connection) -> OwnedObjectPath {
+        async fn list_shortcuts(&self, _session: OwnedObjectPath, options: HashMap<String, OwnedVariant>, #[zbus(header)] header: Header<'_>, #[zbus(connection)] connection: &zbus::Connection) -> OwnedObjectPath {
             respond(connection, header.sender().unwrap(), &options, HashMap::new()).await
         }
 
-        async fn bind_shortcuts(&self, session: OwnedObjectPath, shortcuts: Vec<(String, HashMap<String, OwnedValue>)>, _parent_window: String, options: HashMap<String, OwnedValue>, #[zbus(header)] header: Header<'_>, #[zbus(connection)] connection: &zbus::Connection) -> OwnedObjectPath {
-            let text = |properties: &HashMap<String, OwnedValue>, key: &str| properties.get(key).map(|value| <&str>::try_from(&**value).unwrap().to_string());
+        async fn bind_shortcuts(&self, session: OwnedObjectPath, shortcuts: Vec<(String, HashMap<String, OwnedVariant>)>, _parent_window: String, options: HashMap<String, OwnedVariant>, #[zbus(header)] header: Header<'_>, #[zbus(connection)] connection: &zbus::Connection) -> OwnedObjectPath {
+            let text = |properties: &HashMap<String, OwnedVariant>, key: &str| properties.get(key).map(|value| <&str>::try_from(&**value).unwrap().to_string());
             let shortcuts = shortcuts.iter().map(|(id, properties)| (id.clone(), text(properties, "description").unwrap(), text(properties, "preferred_trigger"))).collect();
             self.bound.send((session.to_string(), shortcuts)).unwrap();
             respond(connection, header.sender().unwrap(), &options, HashMap::new()).await
@@ -286,11 +286,11 @@ mod fake_portal {
         sender.trim_start_matches(':').replace('.', "_")
     }
 
-    fn token(options: &HashMap<String, OwnedValue>, key: &str) -> String {
+    fn token(options: &HashMap<String, OwnedVariant>, key: &str) -> String {
         <&str>::try_from(&*options[key]).unwrap().to_string()
     }
 
-    async fn respond(connection: &zbus::Connection, sender: &UniqueName<'_>, options: &HashMap<String, OwnedValue>, results: HashMap<&str, Value<'_>>) -> OwnedObjectPath {
+    async fn respond(connection: &zbus::Connection, sender: &UniqueName<'_>, options: &HashMap<String, OwnedVariant>, results: HashMap<&str, Variant<'_>>) -> OwnedObjectPath {
         let request = format!("/org/freedesktop/portal/desktop/request/{}/{}", client(sender), token(options, "handle_token"));
         connection.emit_signal(Some(sender.as_str()), request.as_str(), "org.freedesktop.portal.Request", "Response", &(0u32, results)).await.unwrap();
         OwnedObjectPath::try_from(request).unwrap()

@@ -32,7 +32,7 @@ use openssl::x509::X509;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 pub use std::rc::Rc as Retained;
 use webkit2gtk::{
-    NetworkProxyMode, NetworkProxySettings, SecurityManagerExt, SettingsExt, UserContentInjectedFrames, UserContentManager, UserContentManagerExt, UserScript, UserScriptInjectionTime, WebContext, WebContextExt, WebInspectorExt,
+    HardwareAccelerationPolicy, NetworkProxyMode, NetworkProxySettings, SecurityManagerExt, SettingsExt, UserContentInjectedFrames, UserContentManager, UserContentManagerExt, UserScript, UserScriptInjectionTime, WebContext, WebContextExt, WebInspectorExt,
     WebViewExt, WebsiteDataManagerExt,
 };
 use x11::xlib;
@@ -59,7 +59,7 @@ pub fn supported() -> bool {
 /// desktop with `WAYLAND_DISPLAY` unset still offers GTK `wayland-0`), so message boxes can be transient for GPUI's
 /// window (`gpui_x_window`).
 fn init_gtk() -> bool {
-    if !gtk::is_initialized() && gpui::guess_compositor() == "X11" {
+    if !gtk::is_initialized() && crate::guess_compositor() == "X11" {
         gdk::set_allowed_backends("x11");
     }
     gtk::init().is_ok()
@@ -269,7 +269,7 @@ impl Offscreen {
             cx.stop_propagation();
             // GDK's smooth deltas count lines down and right; WebKitGTK scrolls 40 pixels per line.
             let (x, y) = match event.delta {
-                ScrollDelta::Lines(lines) => (-f64::from(lines.x), -f64::from(lines.y)),
+                ScrollDelta::Lines(lines) | ScrollDelta::Pages(lines) => (-f64::from(lines.x), -f64::from(lines.y)),
                 ScrollDelta::Pixels(pixels) => (-f64::from(f32::from(pixels.x)) / 40., -f64::from(f32::from(pixels.y)) / 40.),
             };
             view.send_scroll(event.position - origin, x, y, event.modifiers);
@@ -546,6 +546,10 @@ impl Native {
         content.add_script(&UserScript::new(BRIDGE_SCRIPT, UserContentInjectedFrames::TopFrame, UserScriptInjectionTime::Start, &[], &[]));
 
         let web = webkit2gtk::WebView::builder().web_context(&context).user_content_manager(&content).build();
+        if let Some(settings) = WebViewExt::settings(&web) {
+            // GtkOffscreenWindow has no GL; on Wayland GDK's g_error aborts the editor when WebKit asks for a context.
+            settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
+        }
         // The page background shows until the host page paints, as the transparent iframe does upstream.
         web.set_background_color(&gdk::RGBA::new(0., 0., 0., 0.));
         load_with_http_rules(&web, &content, url);

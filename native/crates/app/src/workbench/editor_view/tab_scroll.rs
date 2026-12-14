@@ -200,7 +200,7 @@ impl Workbench {
         // The DOM's wheel deltas: positive to the end, about 40px a line.
         let delta = match event.delta {
             ScrollDelta::Pixels(delta) => -f32::from(delta.x + delta.y),
-            ScrollDelta::Lines(delta) => -(delta.x + delta.y) * 40.,
+            ScrollDelta::Lines(delta) | ScrollDelta::Pages(delta) => -(delta.x + delta.y) * 40.,
         };
         let now = Instant::now();
         let recent = self.editor_groups.last_tab_wheel.get().is_some_and(|last| (now - last).as_secs_f32() * 1000. < MOUSE_WHEEL_EVENT_THRESHOLD - 2. * delta.abs());

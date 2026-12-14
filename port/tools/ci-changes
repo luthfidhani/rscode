@@ -22,7 +22,7 @@ while IFS= read -r path; do
       ;;
   esac
   case "$path" in
-    *macos* | *darwin* | native/vendor/gpui-fast/crates/gpui_apple/* | native/crates/app/build.rs | native/crates/app/src/app_icon* | native/crates/app/src/update/* | native/crates/app/src/update.rs | native/crates/app/src/cli.rs | native/crates/app/src/launch.rs | native/crates/app/src/clipboard.rs | native/crates/app/src/shell_env.rs | native/crates/app/src/diagnostics.rs | native/crates/app/src/metered_connection.rs | native/crates/app/src/accessibility_signals.rs | native/crates/app/src/workbench/accessibility.rs | native/crates/app/src/workbench/menubar* | native/crates/app/src/workbench/dialogs.rs | */Cargo.toml | Cargo.toml | native/Cargo.lock | native/rust-toolchain.toml | port/AppIcon* | port/product.json | .github/workflows/ci.yml | .github/actions/setup/* | port/tools/ci-changes)
+    *macos* | *darwin* | native/vendor/gpui-fast/crates/gpui_platform_apple/* | native/crates/app/build.rs | native/crates/app/src/app_icon* | native/crates/app/src/update/* | native/crates/app/src/update.rs | native/crates/app/src/cli.rs | native/crates/app/src/launch.rs | native/crates/app/src/clipboard.rs | native/crates/app/src/shell_env.rs | native/crates/app/src/diagnostics.rs | native/crates/app/src/metered_connection.rs | native/crates/app/src/accessibility_signals.rs | native/crates/app/src/workbench/accessibility.rs | native/crates/app/src/workbench/menubar* | native/crates/app/src/workbench/dialogs.rs | */Cargo.toml | Cargo.toml | native/Cargo.lock | native/rust-toolchain.toml | port/AppIcon* | port/product.json | .github/workflows/ci.yml | .github/actions/setup/* | port/tools/ci-changes)
       macos=true
       ;;
   esac

@@ -223,6 +223,9 @@ impl Workbench {
         let before = self.model_creation_options();
         let change = self.settings.lock().unwrap().update_workspace_trust(trusted);
         if trusted {
+            // Before the extensions trust enables: this configuration lacks their defaults, so sent after the delta it
+            // would replace the one the host sends with them, and `git` would read `git.enabled` as unset.
+            self.configuration_changed(&change, before, cx);
             let running: Vec<String> = self.extensions.iter().map(|extension| extension.id.to_lowercase()).collect();
             let to_add: Vec<ScannedExtension> = self.extensions_to_run().into_iter().filter(|extension| !running.contains(&extension.id.to_lowercase())).collect();
             if !to_add.is_empty() {
@@ -230,8 +233,8 @@ impl Workbench {
             }
         } else {
             self.restart_extension_host("Changing workspace trust", window, cx);
+            self.configuration_changed(&change, before, cx);
         }
-        self.configuration_changed(&change, before, cx);
         self.schedule_unsupported_settings_markers(cx);
         if trusted {
             self.host.send("ExtHostWorkspace", "$onDidGrantWorkspaceTrust", Vec::new());

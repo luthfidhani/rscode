@@ -671,7 +671,7 @@ const BUILTIN_README_SANITIZER: Sanitizer = Sanitizer { link_protocols: Some(&["
 fn scrolls_down(event: &ScrollEvent) -> bool {
     let (x, y) = match event.delta {
         ScrollDelta::Pixels(delta) => (f32::from(delta.x), f32::from(delta.y)),
-        ScrollDelta::Lines(delta) => (delta.x, delta.y),
+        ScrollDelta::Lines(delta) | ScrollDelta::Pages(delta) => (delta.x, delta.y),
     };
     y < 0. && y.abs() >= x.abs()
 }

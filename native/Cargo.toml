@@ -31,21 +31,21 @@ anyhow = "1"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 # Tree-sitter with its wasm grammar loader on wasmtime; wasmtime stays at the 48.x tree-sitter's C API pins, so Cargo builds one copy.
-tree-sitter = { version = "0.27.2", features = ["wasm"] }
-wasmtime = { version = "48.0.8", default-features = false }
+tree-sitter = { version = "0.27.3", features = ["wasm"] }
+wasmtime = { version = "48.0.11", default-features = false }
 # GPUI from gpui-fast, a Zed GPUI fork with Retained Mode (port/notes.md "GPUI on gpui-fast"); each crate used is Apache-2.0 (port/tools/check-licenses).
-gpui = { git = "https://github.com/longbridge/gpui-fast", rev = "f0a91cf952678e4d205da1ec189b6d134e975bcd" }
-gpui_platform = { git = "https://github.com/longbridge/gpui-fast", rev = "f0a91cf952678e4d205da1ec189b6d134e975bcd" }
+gpui = { git = "https://github.com/longbridge/gpui-fast", rev = "c606fa619ddeed9fb6b2635a9a3ecba31b70f99e" }
+gpui_platform = { git = "https://github.com/longbridge/gpui-fast", rev = "c606fa619ddeed9fb6b2635a9a3ecba31b70f99e" }
 # Benchmarks: Criterion with gpui-fast's metrics (.agents/skills/gpui-bench), never with a test-support feature.
-bench_metrics = { git = "https://github.com/longbridge/gpui-fast", rev = "f0a91cf952678e4d205da1ec189b6d134e975bcd" }
+bench_metrics = { git = "https://github.com/longbridge/gpui-fast", rev = "c606fa619ddeed9fb6b2635a9a3ecba31b70f99e", package = "gpui_bench_metrics" }
 criterion = "0.8.2"
 
 # The GPUI crates the port changes, copied from that commit (vendor/README.md); every gpui-fast crate uses them.
 [patch."https://github.com/longbridge/gpui-fast"]
 gpui = { path = "vendor/gpui-fast/crates/gpui" }
-gpui_apple = { path = "vendor/gpui-fast/crates/gpui_apple" }
-gpui_linux = { path = "vendor/gpui-fast/crates/gpui_linux" }
-gpui_windows = { path = "vendor/gpui-fast/crates/gpui_windows" }
+gpui_platform_apple = { path = "vendor/gpui-fast/crates/gpui_platform_apple" }
+gpui_platform_linux = { path = "vendor/gpui-fast/crates/gpui_platform_linux" }
+gpui_platform_windows = { path = "vendor/gpui-fast/crates/gpui_platform_windows" }
 
 # onig 6.5.3 with a search or match error read as no match, where the crate panics (vendor/README.md).
 [patch.crates-io]

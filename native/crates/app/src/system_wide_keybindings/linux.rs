@@ -32,7 +32,7 @@ pub enum HotKeys {
 
 impl HotKeys {
     pub fn new(presses: UnboundedSender<u32>) -> HotKeys {
-        if gpui::guess_compositor() == "Wayland" {
+        if crate::guess_compositor() == "Wayland" {
             return HotKeys::Portal(PortalShortcuts::new(zbus::Connection::session(), presses));
         }
         HotKeys::X11(KeyGrabs::new(presses))

@@ -343,7 +343,7 @@ impl Workbench {
     pub(super) fn list_wheel(&mut self, list: ListId, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         let (x, y) = match event.delta {
             ScrollDelta::Pixels(delta) => (f32::from(delta.x) / 40., f32::from(delta.y) / 40.),
-            ScrollDelta::Lines(delta) => (delta.x, delta.y),
+            ScrollDelta::Lines(delta) | ScrollDelta::Pages(delta) => (delta.x, delta.y),
         };
         if let ListId::EditorTabs { group, .. } = list
             && self.switch_tab_by_wheel(group, event, window, cx)
@@ -399,7 +399,7 @@ impl Workbench {
     pub(super) fn list_takes_wheel(&self, list: ListId, event: &ScrollEvent) -> bool {
         let (x, y) = match event.delta {
             ScrollDelta::Pixels(delta) => (f32::from(delta.x) / 40., f32::from(delta.y) / 40.),
-            ScrollDelta::Lines(delta) => (delta.x, delta.y),
+            ScrollDelta::Lines(delta) | ScrollDelta::Pages(delta) => (delta.x, delta.y),
         };
         let (_, delta_top) = wheel_scroll_delta(x, y, event.modifiers.alt, 1., 5.);
         let scroller = self.list_scroller(list);

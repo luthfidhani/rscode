@@ -102,6 +102,11 @@ impl Workbench {
             if cx.windows().into_iter().filter(|handle| handle.downcast::<Workbench>().is_some()).count() == 1 {
                 let state = workbench.window_state(window, cx);
                 cx.set_global(LastClosedWindow(Some(state)));
+
+                // On Windows and Linux, closing the last window quits the app. Save state now.
+                if !cfg!(target_os = "macos") {
+                    save_windows_state(cx);
+                }
             }
             workbench.lifecycle.window_closed = true;
             workbench.delete_wait_markers();

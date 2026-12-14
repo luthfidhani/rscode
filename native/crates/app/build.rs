@@ -40,7 +40,7 @@ fn main() {
 }
 
 /// The executable's icon and version resource (resources/win32/code.ico and the VERSIONINFO electron.rc fills):
-/// Explorer, the taskbar and GPUI's window class (gpui_windows `load_icon`, icon id 1) show port/AppIcon.ico,
+/// Explorer, the taskbar and GPUI's window class (gpui_platform_windows `load_icon`, icon id 1) show port/AppIcon.ico,
 /// ImageMagick's 16-256 px render of port/AppIcon.png.
 fn embed_windows_resources(vscode: &Path) {
     let port = manifest_dir().join("../../../port");

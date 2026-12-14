@@ -2062,7 +2062,7 @@ impl Workbench {
         }
         let units = match event.delta {
             ScrollDelta::Pixels(delta) => f32::from(delta.y) / 40.,
-            ScrollDelta::Lines(delta) => delta.y,
+            ScrollDelta::Lines(delta) | ScrollDelta::Pages(delta) => delta.y,
         };
         let key = if event.modifiers.alt { "terminal.integrated.fastScrollSensitivity" } else { "terminal.integrated.mouseWheelScrollSensitivity" };
         let sensitivity = self.setting(key).as_f64().unwrap_or(1.) as f32;

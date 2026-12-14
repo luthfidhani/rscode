@@ -30,20 +30,33 @@ Builds for macOS, Linux and Windows.
 
 ## Benchmark
 
-Opening the VS Code 1.148.0 source (21,627 files) with warm caches, median of 5 runs:
+Opening the VS Code 1.150.0 source (22,408 files) with warm caches, median of 5 runs, RSCode at commit 434858bad42 (PR #511):
 
-| | RSCode | VS Code 1.150.0 | Zed 1.32.0 |
+| | RSCode 434858bad42 | VS Code 1.150.0 | Zed 1.32.0 |
 |---|---|---|---|
-| Window with the folder | **0.83 s** | 1.10 s | 1.07 s |
-| Ready (CPU settled) | **1.9 s** | 12.6 s | 2.7 s |
-| Peak memory (footprint, all processes) | **199 MiB** | 1153 MiB | 326 MiB |
-| Peak memory (RSS, all processes) | **339 MiB** | 1956 MiB | 564 MiB |
-| Memory at 90 s (footprint, all processes) | **176 MiB** | 747 MiB | 185 MiB |
-| CPU time until ready | **1.3 s** | 10.0 s | 3.2 s |
-| Idle CPU, 60 to 90 s after launch | **0.0 %** of a core | 0.3 % of a core | 0.4 % of a core |
-| Quit | **0.14 s** | 0.98 s | 0.35 s |
+| Window with the folder | **0.57 s** | 0.72 s | 0.66 s |
+| Ready (CPU settled) | **2.3 s** | 12.2 s | 2.4 s |
+| Peak memory (footprint, all processes) | 223 MiB | 1203 MiB | **162 MiB** |
+| Peak memory (RSS, all processes) | 343 MiB | 2024 MiB | **276 MiB** |
+| Memory at 90 s (footprint, all processes) | 200 MiB | 716 MiB | **146 MiB** |
+| CPU time until ready | **1.3 s** | 9.2 s | 1.9 s |
+| Idle CPU, 60 to 90 s after launch | 0.7 % of a core | **0.6 %** of a core | 0.7 % of a core |
+| Quit | **0.14 s** | 1.20 s | 0.28 s |
 
-Release builds of all three with default settings, the same built-in extensions in RSCode and VS Code, AI features off in VS Code and Zed (RSCode leaves them out), on a Mac Studio (M1 Max, 32 GB, macOS 27), RSCode from `main`, VS Code and Zed their newest releases on 2026-12-11. All are measured from outside the same way: [`port/tools/bench`](port/tools/bench) runs it, and [port/results/benchmark.md](port/results/benchmark.md) has the method, the raw samples and the command. The machine ran other jobs (1-minute load 9 to 24), so the times are slower than on a quiet machine, for all three alike.
+The latest release, RSCode 1.150.0.1, in the same run:
+
+| | RSCode 1.150.0.1 | VS Code 1.150.0 | Zed 1.32.0 |
+|---|---|---|---|
+| Window with the folder | **0.56 s** | 0.72 s | 0.66 s |
+| Ready (CPU settled) | **2.3 s** | 12.2 s | 2.4 s |
+| Peak memory (footprint, all processes) | 232 MiB | 1203 MiB | **162 MiB** |
+| Peak memory (RSS, all processes) | 342 MiB | 2024 MiB | **276 MiB** |
+| Memory at 90 s (footprint, all processes) | 208 MiB | 716 MiB | **146 MiB** |
+| CPU time until ready | **1.3 s** | 9.2 s | 1.9 s |
+| Idle CPU, 60 to 90 s after launch | **0.4 %** of a core | 0.6 % of a core | 0.7 % of a core |
+| Quit | **0.13 s** | 1.20 s | 0.28 s |
+
+Release builds with default settings, the same built-in extensions in RSCode and VS Code, AI features off in VS Code and Zed (RSCode leaves them out), on a Mac Studio (M1 Max, 32 GB, macOS 27) with no other build running (1-minute load 2.9 to 8.3), VS Code and Zed their newest releases on 2026-12-14. All are measured from outside the same way: [`port/tools/bench`](port/tools/bench) runs it, and [port/results/benchmark.md](port/results/benchmark.md) has the method, the raw samples and the command. RSCode's ready is bimodal, about 1.1 or 2.8 s, so its median moves between runs.
 
 ## Coverage
 
@@ -132,7 +145,7 @@ Counted from the agent session logs, each call once; cost at OpenRouter list pri
 
 [Releases](https://github.com/rokartur/rscode/releases):
 
-- macOS: `darwin-arm64` for Apple silicon, `darwin-x64` for Intel. Signed, notarized, updates itself.
+- macOS: `darwin-arm64` for Apple silicon, `darwin-x64` for Intel. Signed, notarized, updates itself. Or install with [Homebrew](https://brew.sh): `brew install --cask rscode`.
 - Linux: `linux-x64` and `linux-arm64` archives (`.tar.gz`) and AppImages (`.AppImage`), glibc 2.39 or newer: Ubuntu 24.04, Debian 13, with WebKitGTK 4.1, GTK 3 and OpenSSL 3 installed (Ubuntu, Debian: `sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0t64 libssl3t64`; Fedora: `sudo dnf install webkit2gtk4.1 gtk3 'libssl.so.3()(64bit)'`). A preview: webviews in X11 sessions only (WebKitGTK 4.1), no self-update, the rest in the "M23 Linux" rows of [port/ledger.md](port/ledger.md).
 - Windows: `win32-x64` and `win32-arm64` user setups (`RSCodeUserSetup-<arch>-<version>.exe`) and zips. Unsigned, so SmartScreen warns on the first run. The user setup adds `rscode` to PATH and updates itself; the zip links to the download.
 - Nix: [flake.nix](flake.nix) packages the Linux archives and moves to each release once that release builds ([update-flake.yml](.github/workflows/update-flake.yml)). Run it with `nix run github:rokartur/rscode`, or install `packages.<system>.default` from a NixOS or Home Manager configuration.
@@ -159,6 +172,3 @@ native/target/release/rscode
 [Apache-2.0](LICENSE.txt): the port by Artur Rok, derived from VS Code by Microsoft, whose MIT notice [NOTICE.txt](NOTICE.txt) keeps. Third-party notices: VS Code's `ThirdPartyNotices.txt` in `upstream/`, which the packaged app ships with the licenses of the packages it adds.
 
 <sub>Not affiliated with Microsoft. Visual Studio Code is a trademark of Microsoft.</sub>
-
-
-Unmerged paths: README.md, native/crates/app/src/workbench/scm_view/tests.rs. Read the resolving-merge-conflicts skill and follow it to the end.

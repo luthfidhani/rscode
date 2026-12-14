@@ -5,9 +5,8 @@ use crate::{
     InputEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, Platform, PlatformTextSystem, Point, Render, Result,
     SharedString, Size, SystemNotification, SystemNotificationResponse, Task, TestDispatcher,
-    TestPlatform, TestScreenCaptureSource, TestWindow, TextSystem, VisualContext, Window,
-    WindowBounds, WindowHandle, WindowOptions, WindowVisibility, app::GpuiMode,
-    window::ElementArenaScope,
+    TestPlatform, TestWindow, TextSystem, VisualContext, Window, WindowBounds, WindowHandle,
+    WindowOptions, WindowVisibility, app::GpuiMode, window::ElementArenaScope,
 };
 use anyhow::{anyhow, bail};
 use futures::{Stream, StreamExt, channel::oneshot};
@@ -167,17 +166,9 @@ impl TestAppContext {
 
     /// Creates a new `TestAppContext`. Usually you can rely on `#[gpui::test]` to do this for you.
     pub fn build(dispatcher: TestDispatcher, fn_name: Option<&'static str>) -> Self {
-        let arc_dispatcher = Arc::new(dispatcher.clone());
-        let background_executor = BackgroundExecutor::new(arc_dispatcher.clone());
-        let foreground_executor = ForegroundExecutor::new(arc_dispatcher);
-        let platform = TestPlatform::new(background_executor.clone(), foreground_executor.clone());
-        Self::build_with_platform(
-            dispatcher,
-            fn_name,
-            background_executor,
-            foreground_executor,
-            platform,
-        )
+        let foreground_executor = ForegroundExecutor::new(Arc::new(dispatcher.clone()));
+        let platform = TestPlatform::new(foreground_executor);
+        Self::build_with_platform(dispatcher, fn_name, platform)
     }
 
     /// Creates a test context backed by the provided platform text system.
@@ -186,30 +177,18 @@ impl TestAppContext {
         fn_name: Option<&'static str>,
         platform_text_system: Arc<dyn PlatformTextSystem>,
     ) -> Self {
-        let arc_dispatcher = Arc::new(dispatcher.clone());
-        let background_executor = BackgroundExecutor::new(arc_dispatcher.clone());
-        let foreground_executor = ForegroundExecutor::new(arc_dispatcher);
-        let platform = TestPlatform::with_text_system(
-            background_executor.clone(),
-            foreground_executor.clone(),
-            platform_text_system,
-        );
-        Self::build_with_platform(
-            dispatcher,
-            fn_name,
-            background_executor,
-            foreground_executor,
-            platform,
-        )
+        let foreground_executor = ForegroundExecutor::new(Arc::new(dispatcher.clone()));
+        let platform = TestPlatform::with_text_system(foreground_executor, platform_text_system);
+        Self::build_with_platform(dispatcher, fn_name, platform)
     }
 
-    fn build_with_platform(
+    pub(crate) fn build_with_platform(
         dispatcher: TestDispatcher,
         fn_name: Option<&'static str>,
-        background_executor: BackgroundExecutor,
-        foreground_executor: ForegroundExecutor,
         platform: Rc<TestPlatform>,
     ) -> Self {
+        let foreground_executor = platform.foreground_executor();
+        let background_executor = foreground_executor.background_executor();
         let asset_source = Arc::new(());
         let http_client = http_client::FakeHttpClient::with_404_response();
         let text_system = Arc::new(TextSystem::new(platform.text_system()));
@@ -277,8 +256,8 @@ impl TestAppContext {
         Self::build(self.dispatcher.clone(), self.fn_name)
     }
 
-    /// Called by the test helper to end the test.
-    /// public so the macro can call it.
+    /// Runs test cleanup callbacks, then shuts down the app. Both `#[gpui::test]`
+    /// and `#[gpui::property_test]` call this during teardown.
     pub fn quit(&self) {
         self.on_quit.borrow_mut().drain(..).for_each(|f| f());
         self.app.borrow_mut().shutdown();
@@ -329,7 +308,7 @@ impl TestAppContext {
 
         // Some tests rely on the window size matching the bounds of the test display
         let bounds = Bounds::maximized(None, &cx);
-        cx.open_window(
+        cx.open_window_sync(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
@@ -353,7 +332,7 @@ impl TestAppContext {
         V: 'static + Render,
     {
         let mut cx = self.app.borrow_mut();
-        cx.open_window(
+        cx.open_window_sync(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds {
                     origin: Point::default(),
@@ -371,7 +350,7 @@ impl TestAppContext {
         let mut cx = self.app.borrow_mut();
         let bounds = Bounds::maximized(None, &cx);
         let window = cx
-            .open_window(
+            .open_window_sync(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     ..Default::default()
@@ -399,7 +378,7 @@ impl TestAppContext {
         let mut cx = self.app.borrow_mut();
         let bounds = Bounds::maximized(None, &cx);
         let window = cx
-            .open_window(
+            .open_window_sync(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     ..Default::default()
@@ -473,6 +452,11 @@ impl TestAppContext {
     /// All the urls that have been opened with cx.open_url() during this test.
     pub fn opened_url(&self) -> Option<String> {
         self.test_platform.opened_url.borrow().clone()
+    }
+
+    /// The path that was opened with cx.open_with_system() during this test.
+    pub fn opened_path(&self) -> Option<PathBuf> {
+        self.test_platform.opened_path.borrow().clone()
     }
 
     /// Returns the application identity configured during this test.
@@ -586,12 +570,6 @@ impl TestAppContext {
     /// Returns whether `App::quit` was called on the platform (for example via `QuitMode::LastWindowClosed`).
     pub fn did_quit(&self) -> bool {
         self.test_platform.did_quit.get()
-    }
-
-    /// Causes the given sources to be returned if the application queries for screen
-    /// capture sources.
-    pub fn set_screen_capture_sources(&self, sources: Vec<TestScreenCaptureSource>) {
-        self.test_platform.set_screen_capture_sources(sources);
     }
 
     /// Returns all windows open in the test.
@@ -968,6 +946,19 @@ impl VisualTestContext {
             .clone()
     }
 
+    /// Read the last previewed file and its dismiss keystrokes off the window
+    /// (set by `Window#preview_file`)
+    pub fn previewed_file(
+        &mut self,
+    ) -> Option<(std::path::PathBuf, Vec<crate::KeybindingKeystroke>)> {
+        self.cx
+            .test_window(self.window)
+            .0
+            .lock()
+            .previewed_file
+            .clone()
+    }
+
     /// Simulate a sequence of keystrokes `cx.simulate_keystrokes("cmd-p escape")`
     /// Automatically runs until parked.
     pub fn simulate_keystrokes(&mut self, keystrokes: &str) {
@@ -1079,6 +1070,13 @@ impl VisualTestContext {
     /// selectors; see [`crate::InteractiveElement::debug_selector`].
     pub fn debug_bounds(&mut self, selector: &'static str) -> Option<Bounds<Pixels>> {
         self.update(|window, _| window.rendered_frame.debug_bounds.get(selector).copied())
+    }
+
+    /// Simulates a screen reader connecting to this window.
+    pub fn simulate_accessibility_activation(&mut self) {
+        self.test_window(self.window)
+            .simulate_accessibility_activation();
+        self.background_executor.run_until_parked();
     }
 
     /// The bounds of every element drawn with a debug selector in the last frame.
@@ -1346,12 +1344,68 @@ impl AnyWindowHandle {
 #[cfg(test)]
 mod tests {
     use crate::{
-        PathPromptOptions, SystemNotification, SystemNotificationAction,
+        App, PathPromptOptions, SystemNotification, SystemNotificationAction,
         SystemNotificationResponse, TestAppContext,
     };
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
+    use std::mem::DropGuard;
     use std::path::PathBuf;
     use std::rc::Rc;
+
+    fn expect_shutdown(app: &App, check_cleanup: impl Fn() + 'static) {
+        let completed = Rc::new(DropGuard::new(Cell::new(false), |completed| {
+            assert!(
+                completed.get() || std::thread::panicking(),
+                "quit future was not polled"
+            );
+        }));
+        app.on_app_quit(move |_| {
+            check_cleanup();
+            let completed = completed.clone();
+            async move { completed.set(true) }
+        })
+        .detach();
+    }
+
+    fn expect_test_shutdown(cx: &mut TestAppContext) {
+        let cleanup_ran = Rc::new(Cell::new(false));
+        let flag = cleanup_ran.clone();
+        cx.on_quit(move || flag.set(true));
+        cx.read(|app| {
+            expect_shutdown(app, move || {
+                assert!(
+                    cleanup_ran.get(),
+                    "test cleanup must run before app shutdown"
+                );
+            })
+        });
+    }
+
+    #[gpui::test]
+    async fn test_context_runs_shutdown(cx: &mut TestAppContext) {
+        expect_test_shutdown(cx);
+    }
+
+    #[gpui::test]
+    fn borrowed_app_runs_shutdown(cx: &mut App) {
+        expect_shutdown(cx, || {});
+    }
+
+    #[gpui::property_test(config = proptest::test_runner::Config { cases: 1, ..Default::default() })]
+    fn property_test_runs_shutdown(cx: &mut TestAppContext) {
+        expect_test_shutdown(cx);
+    }
+
+    #[gpui::test]
+    async fn test_open_with_system_and_register_url_scheme(cx: &mut TestAppContext) {
+        let path = PathBuf::from("/tmp/zed-test-platform");
+        cx.update(|cx| cx.open_with_system(&path));
+        assert_eq!(cx.opened_path(), Some(path));
+
+        cx.update(|cx| cx.register_url_scheme("zed-test-platform"))
+            .await
+            .expect("register_url_scheme should be a no-op in tests");
+    }
 
     #[gpui::test]
     fn test_mobile_lifecycle_subscriptions(cx: &mut TestAppContext) {

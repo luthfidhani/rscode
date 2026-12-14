@@ -410,6 +410,14 @@ impl Workbench {
                 .cursor_pointer()
                 .when(option == highlighted, |item| item.bg(self.color("list.activeSelectionBackground")).text_color(self.foreground_or("list.activeSelectionForeground")))
                 .child(label.clone())
+                // selectBoxCustom.ts `selectList.onMouseOver`: the option under the mouse is the focused one.
+                .on_hover(cx.listener(move |workbench, hovered: &bool, _, cx| {
+                    let state = &mut workbench.settings_editor.list;
+                    if *hovered && state.dropdown != Some((key, option)) {
+                        state.dropdown = Some((key, option));
+                        cx.notify();
+                    }
+                }))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |workbench, _: &ClickEvent, _, cx| workbench.pick_list_option(key, option, cx)))
         });
@@ -424,6 +432,8 @@ impl Workbench {
             .bg(self.color("settings.dropdownBackground"))
             .text_color(self.color("settings.dropdownForeground"))
             .shadow_lg()
+            // The list paints over the rows below, which take none of its hover.
+            .occlude()
             .children(options);
         div()
             .relative()
