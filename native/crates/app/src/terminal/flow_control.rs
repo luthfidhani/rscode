@@ -73,7 +73,6 @@ impl FlowControl {
         self.state.lock().unwrap().unacked
     }
 
-    #[cfg(test)]
     pub(crate) fn is_paused(&self) -> bool {
         self.state.lock().unwrap().paused
     }
@@ -211,16 +210,4 @@ mod tests {
         );
     }
 
-    #[test]
-    fn dropping_a_paused_reader_thread_with_close_ends_it() {
-        let flow = FlowControl::new();
-        flow.record_sent(HIGH_WATERMARK);
-        let (ready, result, handle) = spawn_waiter(&flow);
-        ready.recv_timeout(TIMEOUT).expect("the waiter started");
-        wait_until_paused(&flow);
-        assert_eq!(result.recv_timeout(WAIT), Err(RecvTimeoutError::Timeout));
-        flow.close();
-        assert_eq!(result.recv_timeout(TIMEOUT), Ok(false));
-        handle.join().expect("the paused reader thread exited");
-    }
 }

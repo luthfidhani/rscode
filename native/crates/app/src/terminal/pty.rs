@@ -70,6 +70,7 @@ impl Pty {
         let master = File::from(master);
         let mut reader = master.try_clone()?;
         let data_events = events.clone();
+        let wait_flow = flow_control.clone();
         let (read_done, read_finished) = std::sync::mpsc::channel::<()>();
         std::thread::Builder::new().name("pty-read".into()).spawn(move || {
             let _read_done = read_done;
@@ -93,8 +94,9 @@ impl Pty {
         std::thread::Builder::new().name("pty-wait".into()).spawn(move || {
             let mut child = child;
             let code = child.wait().ok().and_then(|status| status.code());
-            // unixTerminal.ts emits exit once the pty socket closes, or after DESTROY_SOCKET_TIMEOUT_MS (200 ms).
-            let _ = read_finished.recv_timeout(std::time::Duration::from_millis(200));
+            // unixTerminal.ts emits exit once the pty socket closes, or after DESTROY_SOCKET_TIMEOUT_MS (200 ms). While
+            // flow control has the reader paused, keep waiting so the child's tail is read before the exit.
+            while read_finished.recv_timeout(std::time::Duration::from_millis(200)) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) && wait_flow.is_paused() {}
             let _ = events.unbounded_send(PtyEvent::Exit(code));
         })?;
         Ok(Pty { master, pid })

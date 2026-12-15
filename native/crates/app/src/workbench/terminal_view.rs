@@ -942,46 +942,36 @@ impl Workbench {
         .detach();
     }
 
-    /// Returns false once the instance is gone or the process exited. Every data packet in the turn is acknowledged,
-    /// including packets skipped after the instance went away or after the exit.
+    /// Returns false once the instance is gone or the process exited. Each packet is acknowledged as it is parsed;
+    /// once this returns false the pump closes the flow control, which wakes the reader.
     fn terminal_events(&mut self, id: u32, events: impl Iterator<Item = PtyEvent>, flow_control: &FlowControl, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.terminal_view.instance(id).is_none() {
+            return false;
+        }
         let colors = TerminalColors::new(&self.theme);
         let auto_replies = self.setting("terminal.integrated.autoReplies");
         let mut redraw_all = false;
-        let mut acknowledged = 0usize;
-        let mut alive = self.terminal_view.instance(id).is_some();
-        let mut exited = false;
         for event in events {
             match event {
                 PtyEvent::Data(bytes) => {
-                    acknowledged += bytes.len();
-                    if !alive || exited {
-                        continue;
-                    }
                     let (changed, redraw) = self.apply_terminal_data(id, &bytes, &colors, &auto_replies, window, cx);
+                    flow_control.ack(bytes.len());
                     redraw_all |= redraw;
                     if changed {
                         self.sync_terminal_suggest(id, window, cx);
                     }
-                    alive = self.terminal_view.instance(id).is_some();
                 }
                 PtyEvent::Exit(code) => {
-                    if alive && !exited {
-                        if let Some(instance) = self.terminal_view.instance_mut(id) {
-                            instance.exited(code);
-                        }
-                        self.terminal_process_exited(id, code, window, cx);
-                        alive = false;
+                    if let Some(instance) = self.terminal_view.instance_mut(id) {
+                        instance.exited(code);
                     }
-                    exited = true;
+                    self.terminal_process_exited(id, code, window, cx);
+                    return false;
                 }
             }
         }
-        flow_control.ack(acknowledged);
-        if !exited {
-            self.redraw_terminal_output(id, redraw_all, cx);
-        }
-        alive && !exited && self.terminal_view.instance(id).is_some()
+        self.redraw_terminal_output(id, redraw_all, cx);
+        self.terminal_view.instance(id).is_some()
     }
 
     /// Output of the process, a PTY's or an extension pty's: the screen, the clipboard and what the host listens to.

@@ -59,6 +59,7 @@ impl Pty {
         let mut reader = output;
         let data_events = events.clone();
         let output_at = unchecked_output.clone();
+        let wait_flow = flow_control.clone();
         std::thread::Builder::new().name("pty-read".into()).spawn(move || {
             let mut buffer = vec![0; 64 * 1024];
             loop {
@@ -98,8 +99,12 @@ impl Pty {
             let mut code = 0;
             // SAFETY: as above.
             let exited = unsafe { WaitForSingleObject(waited.as_raw_handle(), INFINITE) == 0 && GetExitCodeProcess(waited.as_raw_handle(), &mut code) != 0 };
-            // windowsPtyAgent.ts flushes the output for FLUSH_DATA_INTERVAL (1 s) after the shell exited.
+            // windowsPtyAgent.ts flushes the output for FLUSH_DATA_INTERVAL (1 s) after the shell exited. While flow
+            // control has the reader paused, keep waiting so the tail is read before the exit.
             std::thread::sleep(std::time::Duration::from_secs(1));
+            while wait_flow.is_paused() {
+                std::thread::sleep(Duration::from_millis(200));
+            }
             let _ = events.unbounded_send(PtyEvent::Exit(exited.then_some(code as i32)));
         })?;
         Ok(Pty { console, input, process, shell_name, cwd: cwd.to_string_lossy().into_owned(), pid: pid as i32 })
