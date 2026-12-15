@@ -17,9 +17,13 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 #[cfg(unix)]
 use std::process::{Command, Stdio};
+#[cfg(unix)]
+use std::sync::Arc;
 
 #[cfg(unix)]
 use futures::channel::mpsc::UnboundedSender;
+#[cfg(unix)]
+use crate::terminal::flow_control::FlowControl;
 
 #[cfg(windows)]
 mod conpty;
@@ -40,7 +44,7 @@ pub struct Pty {
 
 #[cfg(unix)]
 impl Pty {
-    pub fn spawn(executable: &Path, args: &[String], cwd: &Path, env: &HashMap<String, String>, cols: u16, rows: u16, _conpty_inherit_cursor: bool, events: UnboundedSender<PtyEvent>) -> io::Result<Pty> {
+    pub fn spawn(executable: &Path, args: &[String], cwd: &Path, env: &HashMap<String, String>, cols: u16, rows: u16, _conpty_inherit_cursor: bool, events: UnboundedSender<PtyEvent>, flow_control: Arc<FlowControl>) -> io::Result<Pty> {
         let (master, slave) = open_pty(cols, rows)?;
         let master_fd = master.as_raw_fd();
         let mut command = Command::new(executable);
@@ -74,12 +78,17 @@ impl Pty {
                 match reader.read(&mut buffer) {
                     Ok(0) | Err(_) => break,
                     Ok(read) => {
+                        flow_control.record_sent(read);
                         if data_events.unbounded_send(PtyEvent::Data(buffer[..read].to_vec())).is_err() {
+                            break;
+                        }
+                        if !flow_control.wait_if_paused() {
                             break;
                         }
                     }
                 }
             }
+            flow_control.close();
         })?;
         std::thread::Builder::new().name("pty-wait".into()).spawn(move || {
             let mut child = child;

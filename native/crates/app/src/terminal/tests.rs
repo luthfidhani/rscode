@@ -5,6 +5,9 @@ use std::time::{Duration, Instant};
 
 use ghostty_vt::{Column, Line, Point};
 
+use super::flow_control::FlowControl;
+#[cfg(unix)]
+use super::flow_control::HIGH_WATERMARK;
 use super::pty::PtyEvent;
 use super::*;
 
@@ -45,11 +48,14 @@ fn a_shell_runs_in_a_pty_and_its_output_reaches_the_screen() {
     };
     let colors = dark_colors();
     let (mut instance, receiver) = TerminalInstance::new(1, launch, 40, 5, Config { scrolling_history: 1000, ..Config::default() });
-    let mut receiver = receiver.expect("the shell spawned");
+    let (mut receiver, flow_control) = receiver.expect("the shell spawned");
     let deadline = Instant::now() + Duration::from_secs(10);
     while instance.exit_code.is_none() && Instant::now() < deadline {
         match receiver.try_recv() {
-            Ok(PtyEvent::Data(bytes)) => _ = instance.process(&bytes, &colors),
+            Ok(PtyEvent::Data(bytes)) => {
+                _ = instance.process(&bytes, &colors);
+                flow_control.ack(bytes.len());
+            }
             Ok(PtyEvent::Exit(code)) => instance.exited(code),
             Err(_) => std::thread::sleep(Duration::from_millis(10)),
         }
@@ -61,18 +67,53 @@ fn a_shell_runs_in_a_pty_and_its_output_reaches_the_screen() {
     assert_eq!(red.fg, ghostty_vt::Color::Indexed(1));
 }
 
+/// The reader pauses above the high watermark while a never-ending producer runs, and acknowledging the received
+/// bytes lets it continue; the backlog stays below the high watermark plus one 64 KiB read.
+#[cfg(unix)]
+#[test]
+fn a_never_ending_command_stays_bounded_and_interruptible() {
+    let colors = dark_colors();
+    let launch = shell("yes", "rem /? /y >nul");
+    let (mut instance, receiver) = TerminalInstance::new(1, launch, 40, 5, Config::default());
+    let (mut receiver, flow_control) = receiver.expect("the shell spawned");
+    let mut total = 0usize;
+    let mut max_backlog = 0usize;
+    // Parsing a megabyte of `yes` output through the debug-build terminal takes seconds, not milliseconds.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while total < 1024 * 1024 && Instant::now() < deadline {
+        match receiver.try_recv() {
+            Ok(PtyEvent::Data(bytes)) => {
+                max_backlog = max_backlog.max(flow_control.unacked());
+                total += bytes.len();
+                // A slow foreground loop: parsing takes time in proportion to the bytes, not per packet.
+                std::thread::sleep(Duration::from_micros((bytes.len() as u64 * 200 / 1024).max(1)));
+                _ = instance.process(&bytes, &colors);
+                flow_control.ack(bytes.len());
+            }
+            Ok(PtyEvent::Exit(code)) => panic!("yes exited with {code:?}"),
+            Err(_) => std::thread::sleep(Duration::from_micros(100)),
+        }
+    }
+    instance.kill();
+    assert!(total >= 1024 * 1024, "read only {total} bytes");
+    assert!(max_backlog < HIGH_WATERMARK + 64 * 1024, "backlog peaked at {max_backlog}");
+}
+
 /// childProcessMonitor.ts `hasChildProcesses`: a background job of the shell counts, a shell alone does not.
 #[test]
 fn a_background_job_is_a_child_process_of_the_shell() {
     let has_children_once_started = |sh_script: &str, cmd_script: &str| {
         let launch = shell(sh_script, cmd_script);
         let (instance, receiver) = TerminalInstance::new(1, launch, 40, 5, Config::default());
-        let mut receiver = receiver.expect("the shell spawned");
+        let (mut receiver, flow_control) = receiver.expect("the shell spawned");
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut output = Vec::new();
         while !String::from_utf8_lossy(&output).contains("started") && Instant::now() < deadline {
             match receiver.try_recv() {
-                Ok(PtyEvent::Data(bytes)) => output.extend(bytes),
+                Ok(PtyEvent::Data(bytes)) => {
+                    flow_control.ack(bytes.len());
+                    output.extend(bytes);
+                }
                 _ => std::thread::sleep(Duration::from_millis(10)),
             }
         }
@@ -82,11 +123,15 @@ fn a_background_job_is_a_child_process_of_the_shell() {
     assert!(!has_children_once_started("echo started; read line", "echo started & set /p line="));
 }
 
-fn run_to_exit(instance: &mut TerminalInstance, mut receiver: futures::channel::mpsc::UnboundedReceiver<PtyEvent>, colors: &colors::TerminalColors) {
+fn run_to_exit(instance: &mut TerminalInstance, receiver: Option<(futures::channel::mpsc::UnboundedReceiver<PtyEvent>, std::sync::Arc<FlowControl>)>, colors: &colors::TerminalColors) {
+    let (mut receiver, flow_control) = receiver.expect("the shell spawned");
     let deadline = Instant::now() + Duration::from_secs(10);
     while instance.exit_code.is_none() && Instant::now() < deadline {
         match receiver.try_recv() {
-            Ok(PtyEvent::Data(bytes)) => _ = instance.process(&bytes, colors),
+            Ok(PtyEvent::Data(bytes)) => {
+                _ = instance.process(&bytes, colors);
+                flow_control.ack(bytes.len());
+            }
             Ok(PtyEvent::Exit(code)) => instance.exited(code),
             Err(_) => std::thread::sleep(Duration::from_millis(10)),
         }
@@ -98,11 +143,11 @@ fn a_reused_terminal_runs_the_next_process_below_the_last_one_and_keeps_its_name
     let launch = |sh_script: &str, cmd_script: &str| ShellLaunchConfig { name: Some("first".into()), ..shell(sh_script, cmd_script) };
     let colors = dark_colors();
     let (mut instance, receiver) = TerminalInstance::new(1, launch("printf one", "<nul set /p =one"), 40, 5, Config::default());
-    run_to_exit(&mut instance, receiver.expect("the shell spawned"), &colors);
+    run_to_exit(&mut instance, receiver, &colors);
     instance.waiting_on_exit = true;
     let receiver = instance.reuse(ShellLaunchConfig { name: Some("second".into()), ..shell("printf two; exit 2", "<nul set /p =two & exit /b 2") }, "next\r\n", &colors);
     assert!(!instance.waiting_on_exit && instance.exit_code.is_none());
-    run_to_exit(&mut instance, receiver.expect("the shell spawned again"), &colors);
+    run_to_exit(&mut instance, receiver, &colors);
     assert_eq!(instance.exit_code, Some(Some(2)));
     assert_eq!([0, 1, 2].map(|line| screen_line(&instance, line)), ["one", "next", "two"]);
     assert_eq!(instance.title(), "first");
@@ -121,7 +166,7 @@ fn windows_powershell_reports_its_commands_through_shell_integration() {
     let launch = ShellLaunchConfig { executable, args: injection.args, cwd: std::env::temp_dir(), env: env.into_iter().chain(injection.env).collect(), nonce: "nonce".into(), ..Default::default() };
     let colors = dark_colors();
     let (mut instance, receiver) = TerminalInstance::new(1, launch, 80, 24, Config::default());
-    let mut receiver = receiver.expect("PowerShell spawned");
+    let (mut receiver, _flow_control) = receiver.expect("PowerShell spawned");
     let mut events = Vec::new();
     let mut typed = false;
     let deadline = Instant::now() + Duration::from_secs(60);
@@ -151,7 +196,7 @@ fn windows_powershell_reports_its_commands_through_shell_integration() {
 fn a_windows_terminal_names_the_program_its_shell_runs() {
     let colors = dark_colors();
     let (mut instance, receiver) = TerminalInstance::new(1, shell("", "echo started & ping -n 6 127.0.0.1 >nul"), 40, 5, Config::default());
-    let mut receiver = receiver.expect("the shell spawned");
+    let (mut receiver, _flow_control) = receiver.expect("the shell spawned");
     assert_eq!(instance.title(), "cmd");
     let deadline = Instant::now() + Duration::from_secs(10);
     while !screen_line(&instance, 0).contains("started") && Instant::now() < deadline {
@@ -214,7 +259,7 @@ fn a_recording_keeps_each_kind_of_event() {
     instance.input("a");
     instance.send_text("ls", true);
     instance.resize(30, 4);
-    let events = instance.recording.unwrap().events;
+    let events = instance.recording.take().unwrap().events;
     assert_eq!(serde_json::Value::Array(events), json!([
         { "type": "output", "data": "out" },
         { "type": "input", "data": "a" },

@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use futures::channel::mpsc::UnboundedSender;
+use crate::terminal::flow_control::FlowControl;
 use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE, WAIT_TIMEOUT};
 use windows_sys::Win32::System::Console::{COORD, ClosePseudoConsole, CreatePseudoConsole, HPCON, PSEUDOCONSOLE_INHERIT_CURSOR, ResizePseudoConsole};
 use windows_sys::Win32::System::Pipes::CreatePipe;
@@ -34,7 +35,7 @@ pub struct Pty {
 }
 
 impl Pty {
-    pub fn spawn(executable: &Path, args: &[String], cwd: &Path, env: &HashMap<String, String>, cols: u16, rows: u16, conpty_inherit_cursor: bool, events: UnboundedSender<PtyEvent>) -> io::Result<Pty> {
+    pub fn spawn(executable: &Path, args: &[String], cwd: &Path, env: &HashMap<String, String>, cols: u16, rows: u16, conpty_inherit_cursor: bool, events: UnboundedSender<PtyEvent>, flow_control: Arc<FlowControl>) -> io::Result<Pty> {
         let (console_input, input) = pipe()?;
         let (output, console_output) = pipe()?;
         let mut console: HPCON = 0;
@@ -64,13 +65,18 @@ impl Pty {
                 match reader.read(&mut buffer) {
                     Ok(0) | Err(_) => break,
                     Ok(read) => {
+                        flow_control.record_sent(read);
                         if data_events.unbounded_send(PtyEvent::Data(buffer[..read].to_vec())).is_err() {
                             break;
                         }
                         *output_at.lock().unwrap() = Some(Instant::now());
+                        if !flow_control.wait_if_paused() {
+                            break;
+                        }
                     }
                 }
             }
+            flow_control.close();
         })?;
         let waited = process.clone();
         let tracked_name = shell_name.clone();
