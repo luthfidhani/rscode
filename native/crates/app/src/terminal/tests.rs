@@ -423,7 +423,7 @@ fn localized_exit_reorders_arguments_without_changing_shell_input() {
     let script = r#"IFS= read -r line && [ "$line" = 'Kill Terminal {1} ż' ] && exit 17; exit 1"#;
     let (mut instance, receiver) = TerminalInstance::new(1, shell(script, ""), 80, 5, Config::default());
     instance.send_text("Kill Terminal {1} ż", true);
-    run_to_exit(&mut instance, receiver.expect("the shell spawned"), &dark_colors());
+    run_to_exit(&mut instance, receiver, &dark_colors());
     assert_eq!(instance.exit_code, Some(Some(17)));
     assert_eq!(instance.exit_message(17), Some(format!("Kod 17, polecenie /bin/sh '-c', '{script}'")));
 }
