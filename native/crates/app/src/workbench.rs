@@ -392,6 +392,8 @@ pub struct Workbench {
     extension_locks: extension_locks::ExtensionLocks,
     /// The start of the host `stop_extension_host` last stopped, whose exit is expected.
     pub(crate) extension_host_stopped: Option<u32>,
+    /// The recent crashes of the window's extension hosts, which limit the automatic restarts.
+    extension_host_crashes: extension_host_restart::CrashTracker,
     /// How `open_window` runs this window's hosts; `None` in a workbench a test builds, whose restart starts no host.
     pub(crate) host_launch: Option<crate::extension_host_start::HostLaunch>,
     /// extensionsProposedApi.ts of this window, for the extensions a host restart scans again.
@@ -876,6 +878,7 @@ impl Workbench {
             extension_host_starts: 0,
             extension_locks: Default::default(),
             extension_host_stopped: None,
+            extension_host_crashes: Default::default(),
             host_launch: None,
             proposed_api: exthost::proposed_api::ProposedApi::unbuilt(),
             proxy_auth: proxy_auth::ProxyAuth::default(),
