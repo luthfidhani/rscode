@@ -65,7 +65,7 @@ type Stat = (SystemTime, u64);
 
 #[derive(Default)]
 pub(super) struct TextFiles {
-    stats: HashMap<(String, PathBuf), Stat>,
+    pub(super) stats: HashMap<(String, PathBuf), Stat>,
     /// textFileEditorModel.ts `preferredLanguageId`: models whose language was picked, which `files.associations`
     /// leaves alone.
     pub preferred_languages: HashSet<(String, PathBuf)>,
