@@ -95,6 +95,7 @@ A model knows the stock library. The port uses a fork, a pin or only a part of i
 | libghostty-vt | The terminal screen, from a fork of libghostty-rs pinned by commit in `native/crates/ghostty_vt/Cargo.toml`. It needs Zig 0.17 to build. Its key encoder is not used. | [terminal.md](terminal.md) |
 | Web views | No wry. Each OS has its own: WKWebView, WebKitGTK, WebView2. | [webviews.md](webviews.md) |
 | Oniguruma | TextMate grammars run on `onig`, not on the `regex` crate: the grammars need its syntax. `onig` is a copy in `native/vendor/onig` where a search error, such as the backtracking retry limit, reads as no match instead of a panic. | [editor.md](editor.md); `native/vendor/README.md` |
+| AccessKit (macOS) | `accesskit_macos` 0.26.3 is a copy in `native/vendor/accesskit_macos` with 0.27.3's `subclass.rs`: dropping a window's adapter leaves the content view's class alone when KVO subclassed it. | `native/vendor/README.md` |
 | tree-sitter | Grammars are wasm modules, not native libraries: the `tree-sitter` crate runs them on wasmtime (feature `wasm`), one engine for every grammar and one store per parser, the parsers pooled. VS Code's queries name TextMate scopes directly, so their capture names are the scopes the themes match. | [tree-sitter.md](tree-sitter.md) |
 | SQLite | `rusqlite`, reading and writing upstream's `state.vscdb` format. | [settings-and-storage.md](settings-and-storage.md) |
 
