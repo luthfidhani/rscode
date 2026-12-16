@@ -50,6 +50,7 @@ pub struct Keybindings {
     repeat: Option<Repeat>,
     /// The app's system-wide keybindings once this window started them (`AppSystemWide`), its own until then.
     system_wide: Rc<RefCell<SystemWide>>,
+    pub(super) system_wide_owner: u64,
     /// `_logging`, toggled by Toggle Keyboard Shortcuts Troubleshooting.
     pub(super) logging: bool,
     /// `_currentlyDispatchingCommandId`: the command a keybinding runs, while it runs.
@@ -75,7 +76,9 @@ struct HoldMode {
 
 impl Default for Keybindings {
     fn default() -> Self {
-        Keybindings { defaults: Vec::new(), overrides: Vec::new(), user_file: None, watcher: None, reload: None, resolver: Resolver::new(Vec::new(), Vec::new()), generation: 0, chords: Vec::new(), chord_checker: None, repeat: None, system_wide: Rc::default(), logging: false, dispatching: None, hold_mode: None, single_modifier: None, single_modifier_clear: None }
+        static NEXT_OWNER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let system_wide_owner = NEXT_OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Keybindings { defaults: Vec::new(), overrides: Vec::new(), user_file: None, watcher: None, reload: None, resolver: Resolver::new(Vec::new(), Vec::new()), generation: 0, chords: Vec::new(), chord_checker: None, repeat: None, system_wide: Rc::default(), system_wide_owner, logging: false, dispatching: None, hold_mode: None, single_modifier: None, single_modifier_clear: None }
     }
 }
 
@@ -175,7 +178,7 @@ impl Workbench {
 
     /// Rebuilds the resolver over the defaults and the user's keybindings, and syncs the system-wide ones.
     pub(super) fn set_user_keybindings(&mut self, overrides: Vec<Item>) {
-        let warnings = self.keybindings.system_wide.borrow_mut().set_keybindings(&overrides);
+        let warnings = self.keybindings.system_wide.borrow_mut().set_window_keybindings(self.keybindings.system_wide_owner, &overrides);
         for warning in warnings {
             self.notify_warning(warning);
         }
@@ -199,16 +202,18 @@ impl Workbench {
         }
     }
 
-    /// Registers the system-wide keybindings with the OS and runs the command of each press, as the
-    /// `vscode:runAction` request of globalKeybindingsMainService.ts. The OS gives a hot key to one owner
-    /// system-wide, so the first window registers them for the app and every later window shares those
-    /// registrations, as the main process holds them for all of VS Code's windows.
+    /// Registers this window's system-wide keybindings into the app-wide union and runs pressed commands on the
+    /// most recently active window that registered the accelerator (`globalKeybindingsMainService.ts`).
     pub fn start_system_wide_keybindings(&mut self, cx: &mut Context<Self>) {
+        let owner = self.keybindings.system_wide_owner;
         if let Some(shared) = cx.try_global::<AppSystemWide>().map(|app| app.0.clone()) {
-            // One shared set: the last window to sync wins, where upstream registers the union of every window's
-            // (port/ledger/units/platform.md platform/globalKeybindings).
-            let warnings = shared.borrow_mut().set_keybindings(&self.keybindings.overrides);
-            self.keybindings.system_wide = shared;
+            let warnings = shared.borrow_mut().set_window_keybindings(owner, &self.keybindings.overrides);
+            self.keybindings.system_wide = shared.clone();
+            let release_shared = shared;
+            cx.on_release(move |_, _| {
+                release_shared.borrow_mut().remove_window(owner);
+            })
+            .detach();
             for warning in warnings {
                 self.notify_warning(warning);
             }
@@ -221,6 +226,11 @@ impl Workbench {
         }
         let shared = self.keybindings.system_wide.clone();
         cx.set_global(AppSystemWide(shared.clone()));
+        let release_shared = shared.clone();
+        cx.on_release(move |_, _| {
+            release_shared.borrow_mut().remove_window(owner);
+        })
+        .detach();
         // The app's task, not this window's: the registrations outlive the window that made them.
         cx.spawn(async move |_, cx| {
             while let Some(id) = presses.next().await {
@@ -228,6 +238,10 @@ impl Workbench {
             }
         })
         .detach();
+    }
+
+    pub(super) fn system_wide_window_activated(&self) {
+        self.keybindings.system_wide.borrow_mut().note_window_activated(self.keybindings.system_wide_owner);
     }
 
     /// keybindingService.ts `endKeybindingRepeatOnInput`: pointer down, window blur or input taken by a widget.
@@ -943,11 +957,19 @@ struct AppSystemWide(Rc<RefCell<SystemWide>>);
 
 impl Global for AppSystemWide {}
 
-/// globalKeybindingsMainService.ts `onTrigger`: the press runs its current binding in the top workbench of the window stack;
-/// GPUI has no stack on macOS, Windows and Wayland, so there it runs in the first open workbench.
+/// globalKeybindingsMainService.ts `onTrigger`: the press runs its current binding in the most recently active
+/// open workbench window that bound the accelerator.
 fn run_system_wide_press(system_wide: &RefCell<SystemWide>, id: u32, cx: &mut App) {
-    let Some(binding) = system_wide.borrow().pressed(id).cloned() else { return };
-    let Some(window) = cx.window_stack().unwrap_or_else(|| cx.windows()).into_iter().find_map(|handle| handle.downcast::<Workbench>()) else { return };
+    let windows: Vec<(u64, gpui::WindowHandle<Workbench>)> = cx
+        .window_stack()
+        .unwrap_or_else(|| cx.windows())
+        .into_iter()
+        .filter_map(|handle| handle.downcast::<Workbench>())
+        .filter_map(|handle| handle.read_with(cx, |workbench, _| workbench.keybindings.system_wide_owner).ok().map(|owner| (owner, handle)))
+        .collect();
+    let open_owners: Vec<u64> = windows.iter().map(|(owner, _)| *owner).collect();
+    let Some((target_owner, binding)) = system_wide.borrow().pressed_target(id, &open_owners) else { return };
+    let Some((_, window)) = windows.into_iter().find(|(owner, _)| *owner == target_owner) else { return };
     let _ = window.update(cx, |workbench, window, cx| {
         let outcome = workbench.execute_command(&binding.command, binding.args.into_iter().collect(), window, cx);
         report_failure(outcome, cx);
