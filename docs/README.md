@@ -63,6 +63,7 @@ Before you write a helper, look for its home here. Each row is the one place the
 | Message dialog | `app/src/dialog.rs::show_message_box` |
 | File open or save dialog | `app/src/workbench/file_dialogs.rs::show_open_dialog`, `app/src/workbench/file_dialogs.rs::show_save_dialog` |
 | Open an editor | `app/src/workbench.rs::open_file` |
+| Whether a window is full screen, or toggle it | `app/src/full_screen.rs::is_full_screen`, `app/src/full_screen.rs::toggle_full_screen`, never GPUI's `Window::is_fullscreen`: it misses simple full screen |
 | Open a link or a URI | `app/src/workbench/opener.rs::open_link` |
 | Status bar entry | `app/src/workbench/status_entries.rs::status_bar_entry` |
 | Read or write a setting | `app/src/workbench/explorer_actions.rs::setting`, `app/src/workbench/explorer_actions.rs::update_setting` ([settings-and-storage.md](settings-and-storage.md)) |

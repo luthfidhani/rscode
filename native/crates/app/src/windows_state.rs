@@ -196,7 +196,7 @@ pub fn to_restore(setting: &str, last_active: Option<WindowState>, opened: Vec<W
 
 /// `serializeWindowState` of an open window, with the level it zoomed itself to (`customZoomLevel`).
 pub fn ui_state(window: &Window, zoom_level: Option<f64>, cx: &App) -> UiState {
-    let (mode, bounds) = match window.window_bounds() {
+    let (mode, bounds) = match crate::full_screen::window_bounds(window) {
         WindowBounds::Fullscreen(bounds) => (FULLSCREEN, bounds),
         WindowBounds::Maximized(bounds) => (MAXIMIZED, bounds),
         WindowBounds::Windowed(bounds) => (if window.is_maximized() { MAXIMIZED } else { NORMAL }, bounds),

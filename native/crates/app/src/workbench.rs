@@ -1533,7 +1533,7 @@ impl Workbench {
         // overlay (`native`) and the custom controls (`custom`) both draw minimize, maximize and close; the port draws
         // its own for both.
         let linux_controls = draws_frame
-            && !window.is_fullscreen()
+            && !crate::full_screen::is_full_screen(window)
             && (self.native_title_bar || !self.window_controls_hidden);
         let layout_control_enabled = self.setting("workbench.layoutControl.enabled") != Value::Bool(false);
         let disabled = self.color("disabledForeground");
@@ -1779,7 +1779,7 @@ impl Workbench {
             })
             // Linux: only a frameless window drags (Electron's app region does nothing under the desktop's title
             // bar), and not in full screen, where it has no frame.
-            .when(draws_frame && !window.is_fullscreen(), |bar| title_bar_style::drag_region(bar, &self.title_bar_press))
+            .when(draws_frame && !crate::full_screen::is_full_screen(window), |bar| title_bar_style::drag_region(bar, &self.title_bar_press))
             .on_mouse_down(MouseButton::Right, cx.listener(|workbench, event: &MouseDownEvent, window, cx| workbench.show_title_bar_context_menu(MenuId::TitleBarContext, event.position, window, cx)))
     }
 
@@ -2432,7 +2432,7 @@ impl Workbench {
     /// window-facing bottom corners are concentric with the window's: the window radius less its border and the bar's
     /// insets, `cornerRadius.small` at least.
     fn status_bar_edge_corners(&self, matches_shell: bool, window: &Window) -> Option<EdgeCorners> {
-        if !cfg!(target_os = "macos") || window.is_fullscreen() || self.compact_activity_bar_location().is_none() {
+        if !cfg!(target_os = "macos") || crate::full_screen::is_full_screen(window) || self.compact_activity_bar_location().is_none() {
             return None;
         }
         let border = if self.theme.color("window.activeBorder").is_some() { 1. } else { 0. };

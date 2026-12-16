@@ -99,7 +99,7 @@ impl Workbench {
         let enabled = |workbench: &Self, key: &str| workbench.setting(key) != json!(false);
         let toggle_full_screen;
         if self.zen_mode.active {
-            toggle_full_screen = !window.is_fullscreen() && enabled(self, "zenMode.fullScreen");
+            toggle_full_screen = !crate::full_screen::is_full_screen(window) && enabled(self, "zenMode.fullScreen");
             if !restoring {
                 exit_info["transitionedToFullScreen"] = json!(toggle_full_screen);
                 exit_info["transitionedToCenteredEditorLayout"] = json!(!self.is_main_editor_centered() && enabled(self, "zenMode.centerLayout"));
@@ -132,11 +132,11 @@ impl Workbench {
             if exit_info["handleNotificationsDoNotDisturbMode"] == json!(true) {
                 self.set_do_not_disturb(false, window, cx);
             }
-            toggle_full_screen = exit_info["transitionedToFullScreen"] == json!(true) && window.is_fullscreen();
+            toggle_full_screen = exit_info["transitionedToFullScreen"] == json!(true) && crate::full_screen::is_full_screen(window);
             self.named_layout_zen_mode_ended(window, cx);
         }
         if toggle_full_screen {
-            window.toggle_fullscreen();
+            crate::full_screen::toggle_full_screen(window, self.uses_simple_full_screen());
         }
         window.focus(&self.editor_focus.clone(), cx);
         self.send_host_changes();

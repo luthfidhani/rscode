@@ -47,8 +47,8 @@ impl Workbench {
             Outcome::done()
         });
         // windowActions.ts `ToggleFullScreenAction` (Ctrl+Cmd+F, View > Appearance > Full Screen).
-        self.commands.register("workbench.action.toggleFullScreen", |_, _, window, _| {
-            window.toggle_fullscreen();
+        self.commands.register("workbench.action.toggleFullScreen", |workbench, _, window, _| {
+            crate::full_screen::toggle_full_screen(window, workbench.uses_simple_full_screen());
             Outcome::done()
         });
         // electron-browser windowActions.ts `ToggleWindowAlwaysOnTopAction`: Electron's floating window level.
@@ -73,9 +73,15 @@ impl Workbench {
         });
     }
 
+    /// windowImpl.ts `setFullScreen`: simple full screen with `window.nativeFullScreen` off on macOS, read at each toggle
+    /// as upstream reads it.
+    pub(super) fn uses_simple_full_screen(&self) -> bool {
+        crate::full_screen::uses_simple_full_screen(&self.setting("window.nativeFullScreen"), &self.setting("window.nativeTabs"))
+    }
+
     /// contextkeys.ts `IsMainWindowFullscreenContext`.
     pub(super) fn host_context(&self, window: &Window, context: &mut crate::contextkey::KeyContext) {
-        context.insert("isFullscreen".into(), Value::Bool(window.is_fullscreen()));
+        context.insert("isFullscreen".into(), Value::Bool(crate::full_screen::is_full_screen(window)));
         context.insert("isWindowAlwaysOnTop".into(), Value::Bool(is_always_on_top(window)));
     }
 

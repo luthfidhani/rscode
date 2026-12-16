@@ -557,7 +557,7 @@ impl Workbench {
         let grid = self.part_grid.grid.as_mut().expect("laid out above");
         grid.set_compact(compact);
         grid.layout(width, height);
-        grid.set_surroundings(Surroundings { above, below: status_bar_height, edge_snapping: window.is_fullscreen() });
+        grid.set_surroundings(Surroundings { above, below: status_bar_height, edge_snapping: crate::full_screen::is_full_screen(window) });
         grid.set_visible(Part::ActivityBar, activity_bar_visible);
         let arrangement = grid.arrangement();
         let parts = grid.bounds();

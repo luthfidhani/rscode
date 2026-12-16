@@ -301,6 +301,7 @@ impl Workbench {
         let focus = self.editor_focus.clone();
         // Linux: the editor window takes the main window's title bar style (title_bar_style.rs).
         let window_decorations = super::title_bar_style::window_options_decorations(self.native_title_bar);
+        let simple_full_screen = self.uses_simple_full_screen();
         cx.defer(move |cx| {
             let titlebar = TitlebarOptions { title: None, appears_transparent: true, traffic_light_position: Some(point(px(10.), px(10.))) };
             // window.ts `WindowMinimumSize`.
@@ -322,6 +323,7 @@ impl Workbench {
                     true
                 });
                 super::title_bar_style::refresh_on_decorations_change(window);
+                crate::full_screen::prepare_window(window, simple_full_screen);
                 let activated = workbench.clone();
                 cx.new(|cx| AuxiliaryWindow {
                     workbench: workbench.clone(),

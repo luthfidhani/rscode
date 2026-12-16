@@ -47,6 +47,7 @@ mod file_actions;
 mod file_icons;
 mod product_icons;
 mod filters;
+mod full_screen;
 mod history;
 mod fuzzy_scorer;
 mod hierarchy_model;
@@ -318,6 +319,7 @@ fn main() -> anyhow::Result<()> {
     application.run(move |cx: &mut App| {
         perf::mark("code/mainAppReady");
         workbench::accessibility::watch_assistive_apps(cx);
+        full_screen::watch_closed_windows(cx);
         #[cfg(target_os = "linux")]
         webview::pump_gtk(cx);
         // app.ts `macOpenFiles`: AppKit sends the launch's documents before `applicationDidFinishLaunching:`; they take the
@@ -544,6 +546,7 @@ pub(crate) fn open_window(request: WindowRequest, cx: &mut App) -> anyhow::Resul
     let new_window_dimensions = setting("window.newWindowDimensions").and_then(|value| value.as_str().map(str::to_owned)).unwrap_or_default();
     // Linux: `window.titleBarStyle` custom opens the window without the desktop's title bar (title_bar_style.rs).
     let window_decorations = workbench::title_bar_style::window_options_decorations(setting("window.titleBarStyle") == Some(json!("native")));
+    let simple_full_screen = full_screen::uses_simple_full_screen(&setting("window.nativeFullScreen").unwrap_or_default(), &setting("window.nativeTabs").unwrap_or_default());
     // windowsMainService.ts: `--skip-add-to-recently-opened` (cli.ts sets it for the stdin file) and an open's
     // `noRecentEntry` keep them out.
     if !no_recent_entry && !args.iter().any(|arg| arg == "--skip-add-to-recently-opened") {
@@ -601,7 +604,7 @@ pub(crate) fn open_window(request: WindowRequest, cx: &mut App) -> anyhow::Resul
     let zoom_level = custom_zoom_level.unwrap_or_else(|| windows_state::configured_zoom_level(&settings.lock().unwrap())).clamp(windows_state::MIN_ZOOM_LEVEL, windows_state::MAX_ZOOM_LEVEL);
     // windowsStateHandler.ts `doGetNewWindowState` for a window without a stored state: `window.newWindowDimensions`.
     let last_active = cx.window_stack().unwrap_or_else(|| cx.windows()).into_iter().find_map(|handle| handle.downcast::<Workbench>());
-    let last_active_bounds = last_active.and_then(|handle| handle.update(cx, |_, window, _| window.window_bounds()).ok());
+    let last_active_bounds = last_active.and_then(|handle| handle.update(cx, |_, window, _| full_screen::window_bounds(window)).ok());
     let default_bounds = match (new_window_dimensions.as_str(), last_active_bounds) {
         ("maximized", _) => WindowBounds::Maximized(bounds),
         ("fullscreen", _) => WindowBounds::Fullscreen(bounds),
@@ -613,7 +616,16 @@ pub(crate) fn open_window(request: WindowRequest, cx: &mut App) -> anyhow::Resul
     // The workbench draws its own title bar, as the reference does with window.titleBarStyle custom (on Linux the
     // desktop draws it under `native`).
     let titlebar = TitlebarOptions { title: None, appears_transparent: true, traffic_light_position: Some(point(px(10.), px(10.))) };
-    let (display_id, window_bounds) = ui.and_then(|ui| windows_state::window_bounds(ui, cx)).map_or((None, default_bounds), |(display, bounds)| (Some(display), bounds));
+    let (display_id, mut window_bounds) = ui.and_then(|ui| windows_state::window_bounds(ui, cx)).map_or((None, default_bounds), |(display, bounds)| (Some(display), bounds));
+    // windowImpl.ts `setFullScreen` from the restored state: simple full screen starts on the open window, GPUI's
+    // `Fullscreen` bounds would open native full screen.
+    let enters_simple_full_screen = match window_bounds {
+        WindowBounds::Fullscreen(bounds) if simple_full_screen => {
+            window_bounds = WindowBounds::Windowed(bounds);
+            true
+        }
+        _ => false,
+    };
     // window.ts `WindowMinimumSize`.
     let window_min_size = Some(size(px(400.), px(270.)));
     let options = WindowOptions { window_bounds: Some(window_bounds), display_id, titlebar: Some(titlebar), app_owns_titlebar_drag: true, window_min_size, app_id: crate::product::linux_desktop_name(), icon: crate::app_icon::window_icon(), focus: !minimized, window_decorations, ..Default::default() };
@@ -634,6 +646,7 @@ pub(crate) fn open_window(request: WindowRequest, cx: &mut App) -> anyhow::Resul
                 perf::mark("code/didCreateWorkbenchContributions/2");
                 cx.observe_window_appearance(window, |workbench, _, cx| workbench.host_color_scheme_changed(cx)).detach();
                 workbench::title_bar_style::refresh_on_decorations_change(window);
+                full_screen::prepare_window(window, simple_full_screen);
                 workbench.sync_app_icon();
                 workbench.apply_proxy_settings();
                 let window_logs = exthost::session::window_logs_path(&user_data);
@@ -773,6 +786,9 @@ pub(crate) fn open_window(request: WindowRequest, cx: &mut App) -> anyhow::Resul
     };
     if minimized {
         window.update(cx, |_, window, _| window.minimize_window())?;
+    }
+    if enters_simple_full_screen {
+        window.update(cx, |_, window, _| full_screen::set_full_screen(window, true, true))?;
     }
     perf::mark("code/didCreateCodeWindow");
     Ok(window)
