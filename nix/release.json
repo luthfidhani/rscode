@@ -1,7 +1,7 @@
 {
   "hashes": {
-    "aarch64-linux": "sha256:8c84281e172039b096a58eb87115289d62a23ffa6025e31fa01688513aa78c36",
-    "x86_64-linux": "sha256:22b06ee8439a5302f0fd0e7e865535c5b340b463c90899e2a5ec73a74c372efc"
+    "aarch64-linux": "sha256:ba27d5630b2bbb69198140cd3a10ad35d323264749dbe450a713e8fd6a4c1a2e",
+    "x86_64-linux": "sha256:51816fb5f8cc8b15423c462642da5917b57267953b07cfcfbcfeb9b4adaf6af1"
   },
-  "version": "1.150.0.1"
+  "version": "1.151.0.1"
 }

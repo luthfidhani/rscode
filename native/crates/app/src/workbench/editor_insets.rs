@@ -81,7 +81,8 @@ impl Workbench {
     /// `$createEditorInset`: the zone goes below `afterLineNumber` of the group's editor whose id and model match;
     /// without one the host hears the inset disposed.
     fn create_editor_inset(&mut self, handle: i64, args: &[Value], cx: &mut Context<Self>) {
-        let (editor_id, uri, line, height, options, extension_id) = (args[1].as_str().unwrap_or_default(), &args[2], args[3].as_u64().unwrap_or_default() as usize, args[4].as_f64().unwrap_or_default(), args[5].clone(), &args[6]);
+        let arg = |i: usize| args.get(i).unwrap_or(&Value::Null);
+        let (editor_id, uri, line, height, options, extension_id) = (arg(1).as_str().unwrap_or_default(), arg(2), arg(3).as_u64().unwrap_or_default() as usize, arg(4).as_f64().unwrap_or_default(), arg(5).clone(), arg(6));
         let path = super::host_requests::uri_parts(uri).map(|(_, path)| path).unwrap_or_default();
         let scheme = uri["scheme"].as_str().unwrap_or_default();
         let group = self.groups_in_grid_order().into_iter().find(|&group| self.editors.group_active(group).is_some_and(|(editor, _)| snapshot_id(editor) == editor_id && editor.document().is(scheme, &path)));

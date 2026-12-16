@@ -50,7 +50,7 @@ impl Workbench {
 
     // mainThreadEditors.ts: an editor the host no longer has is left alone, without an error.
     pub(crate) fn show_host_editor(&mut self, args: &[Value], window: &mut Window, cx: &mut Context<Self>) -> HostResult {
-        let Some(group) = self.host_editor_group(args[0].as_str().unwrap_or_default()) else { return Ok(Value::Null) };
+        let Some(group) = self.host_editor_group(args.first().and_then(Value::as_str).unwrap_or_default()) else { return Ok(Value::Null) };
         let uri = self.editors.group_active(group).expect("found above").0.document().uri();
         let position = args.get(1).cloned().unwrap_or(Value::Null);
         self.try_show_text_document(&uri, &json!({ "position": position, "preserveFocus": false }), window, cx)?;
@@ -58,7 +58,7 @@ impl Workbench {
     }
 
     pub(crate) fn hide_host_editor(&mut self, args: &[Value], window: &mut Window, cx: &mut Context<Self>) -> HostResult {
-        let Some(group) = self.host_editor_group(args[0].as_str().unwrap_or_default()) else { return Ok(Value::Null) };
+        let Some(group) = self.host_editor_group(args.first().and_then(Value::as_str).unwrap_or_default()) else { return Ok(Value::Null) };
         self.focus_group(group, window, cx);
         let index = self.editors.active_index().expect("the group shows the editor");
         // shortcut: answers before a dirty editor's save prompt closes it, upstream awaits closeEditor; route through the forwarded requests if an extension awaits it.
@@ -68,7 +68,7 @@ impl Workbench {
 
     /// Runs `run` with the host's text editor `args[0]` active: a group's active editor or a peek widget's editor.
     pub(crate) fn with_host_editor(&mut self, args: &[Value], run: impl FnOnce(&mut Self) -> HostResult) -> HostResult {
-        let id = args[0].as_str().unwrap_or_default();
+        let id = args.first().and_then(Value::as_str).unwrap_or_default();
         let group = self.host_editor_group(id);
         let peek = self.editors.peek_editors.iter().map(|peek| &peek.editor).find(|editor| snapshot_id(editor) == id).map(|editor| editor.model_id);
         match (group, peek) {

@@ -188,10 +188,11 @@ impl Scm {
             return ScmChange::Changed;
         }
         let Some(provider) = self.provider_mut(handle) else { return ScmChange::None };
+        let arg = |i: usize| args.get(i).unwrap_or(&Value::Null);
         match method {
-            "$updateSourceControl" => update_features(provider, &args[1]),
+            "$updateSourceControl" => update_features(provider, arg(1)),
             "$registerGroups" => {
-                for group in args[1].as_array().into_iter().flatten() {
+                for group in arg(1).as_array().into_iter().flatten() {
                     provider.groups.push(Group {
                         handle: group[0].as_u64().unwrap_or_default(),
                         id: group[1].as_str().unwrap_or_default().to_string(),
@@ -202,11 +203,11 @@ impl Scm {
                         revision: next_revision(),
                     });
                 }
-                splice_resource_states(provider, &args[2]);
+                splice_resource_states(provider, arg(2));
             }
             "$updateGroup" => {
-                if let Some(group) = provider.group_mut(args[1].as_u64().unwrap_or_default()) {
-                    let features = &args[2];
+                if let Some(group) = provider.group_mut(arg(1).as_u64().unwrap_or_default()) {
+                    let features = arg(2);
                     if let Some(hide) = features.get("hideWhenEmpty") {
                         group.hide_when_empty = *hide == true;
                     }
@@ -216,27 +217,27 @@ impl Scm {
                 }
             }
             "$updateGroupLabel" => {
-                if let Some(group) = provider.group_mut(args[1].as_u64().unwrap_or_default()) {
+                if let Some(group) = provider.group_mut(arg(1).as_u64().unwrap_or_default()) {
                     group.label = text(2);
                 }
             }
             "$unregisterGroup" => {
-                let group = args[1].as_u64().unwrap_or_default();
+                let group = arg(1).as_u64().unwrap_or_default();
                 provider.groups.retain(|existing| existing.handle != group);
             }
-            "$spliceResourceStates" => splice_resource_states(provider, &args[1]),
+            "$spliceResourceStates" => splice_resource_states(provider, arg(1)),
             "$setInputBoxValue" => provider.input.value = text(1),
             "$setInputBoxPlaceholder" => provider.input.placeholder = text(1),
-            "$setInputBoxEnablement" => provider.input.enabled = args[1] == true,
-            "$setInputBoxVisibility" => provider.input.visible = args[1] == true,
+            "$setInputBoxEnablement" => provider.input.enabled = arg(1) == true,
+            "$setInputBoxVisibility" => provider.input.visible = arg(1) == true,
             "$showValidationMessage" => {
-                let message = match &args[1] {
+                let message = match arg(1) {
                     Value::String(message) => message.clone(),
                     markdown => markdown["value"].as_str().unwrap_or_default().to_string(),
                 };
-                provider.input.validation = Some((message, args[2].as_u64().unwrap_or_default()));
+                provider.input.validation = Some((message, arg(2).as_u64().unwrap_or_default()));
             }
-            "$setValidationProviderIsEnabled" => provider.input.validation_provider = args[1] == true,
+            "$setValidationProviderIsEnabled" => provider.input.validation_provider = arg(1) == true,
             "$onDidChangeHistoryProviderCurrentHistoryItemRefs" => {
                 let some = |index: usize| args.get(index).cloned().filter(|value| !value.is_null());
                 provider.history_item_ref = some(1);
@@ -333,5 +334,33 @@ mod tests {
         assert!(scm.provider(0).unwrap().groups[1].resources.is_empty());
         scm.apply("$unregisterSourceControl", &[json!(0)]);
         assert!(scm.providers.is_empty());
+    }
+
+    #[test]
+    fn short_scm_rpc_args_do_not_panic() {
+        let mut scm = Scm::default();
+        assert_eq!(scm.apply("$registerSourceControl", &[]), ScmChange::Registered(0));
+        for method in [
+            "$updateSourceControl",
+            "$registerGroups",
+            "$updateGroup",
+            "$updateGroupLabel",
+            "$unregisterGroup",
+            "$spliceResourceStates",
+            "$setInputBoxValue",
+            "$setInputBoxPlaceholder",
+            "$setInputBoxEnablement",
+            "$setInputBoxVisibility",
+            "$showValidationMessage",
+            "$setValidationProviderIsEnabled",
+            "$onDidChangeHistoryProviderCurrentHistoryItemRefs",
+        ] {
+            scm.apply(method, &[]);
+        }
+        scm.apply("$registerGroups", &[json!(0), json!([[0, "g", "G", {}]])]);
+        scm.apply("$updateGroup", &[]);
+        scm.apply("$updateGroupLabel", &[]);
+        scm.apply("$unregisterGroup", &[]);
+        scm.apply("$unregisterSourceControl", &[]);
     }
 }
