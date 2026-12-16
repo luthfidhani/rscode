@@ -289,6 +289,18 @@ impl WindowInvalidator {
         self.inner.borrow_mut().dirty_views = views;
     }
 
+    /// Notes that `view` begins to render in the frame being drawn: a
+    /// notification it got earlier in this frame (from a view around it
+    /// writing into it as that one rendered) is drawn by this render, so it
+    /// no longer asks for the next frame. One it gets while or after it
+    /// renders (a size measured in prepaint) still does.
+    pub(crate) fn note_view_rendering(&self, view: EntityId) {
+        let mut inner = self.inner.borrow_mut();
+        if inner.draw_phase != DrawPhase::None {
+            inner.dirty_views.remove(&view);
+        }
+    }
+
     pub(crate) fn not_drawing(&self) -> bool {
         self.inner.borrow().draw_phase == DrawPhase::None
     }
@@ -4517,7 +4529,9 @@ impl Window {
         self.invalidator.set_phase(DrawPhase::None);
         // RSCode: a view notified while this frame drew (a size measured in prepaint) waits in `dirty_views`, which
         // only the next frame reads; without one it stays stale until an unrelated event draws. A requested animation
-        // frame draws them already, and tests, which deliver none, would otherwise draw an animation forever.
+        // frame draws them already, and tests, which deliver none, would otherwise draw an animation forever. A view
+        // notified before it rendered in this frame left `dirty_views` as it rendered (`note_view_rendering`): a host
+        // that notifies a view in it on every render would otherwise draw the window again forever.
         if !self.invalidator.inner.borrow().dirty_views.is_empty() && self.next_frame_callbacks.borrow().is_empty() {
             self.invalidator.set_dirty(true);
         }

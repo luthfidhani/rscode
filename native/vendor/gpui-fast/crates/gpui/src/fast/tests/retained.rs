@@ -1242,7 +1242,7 @@ impl Render for Shell {
 /// it is configured, on every frame. That is not a change to the field: a
 /// view that read it is not built again, even inside a notified view. A
 /// field that notifies while it is asked has changed, and the view that read
-/// it is built again.
+/// it is built again, by the frame that the notification asks for.
 #[test]
 fn asking_the_focused_text_field_is_not_a_change_unless_it_notifies() {
     let mut cx = TestAppContext::single();
@@ -1303,14 +1303,21 @@ fn asking_the_focused_text_field_is_not_a_change_unless_it_notifies() {
     );
 
     field.read_with(&cx, |field, _| field.notify_when_asked.set(true));
-    draw(&mut cx);
     let asked = (form_builds.get(), field_builds.get());
-    let notified = draw(&mut cx);
+    // The field is asked, and notifies, after it was built in this frame: the
+    // frame asks for the next one (`Window::draw`), which the flush that ends
+    // this update draws.
+    draw(&mut cx);
     assert_eq!(
         (form_builds.get(), field_builds.get()),
         (asked.0 + 1, asked.1 + 1),
         "a field that notified while asked is built again, with the form that read it"
     );
+    let notified = cx
+        .update_window(window.into(), |_, window, _| {
+            window.describe_rendered_frame()
+        })
+        .unwrap();
     cx.update_window(window.into(), |_, window, _| window.forget_retained_state())
         .unwrap();
     assert_eq!(notified, draw(&mut cx));
@@ -2535,6 +2542,36 @@ fn a_cached_view_its_host_writes_and_notifies_is_built_again() {
     })
     .unwrap();
     assert_eq!(inactive, draw_handing(&mut cx, h.window));
+}
+
+/// A view its host notifies as the host renders is built after it in the
+/// same frame, so the frame shows the notification and asks for no next one.
+/// Asking for one drew the host again, which notified again: the window was
+/// drawn again forever, and a test's flush never returned.
+#[test]
+fn a_view_its_host_notifies_as_it_renders_asks_for_no_next_frame() {
+    let mut cx = TestAppContext::single();
+    let h = handing(&mut cx, false);
+    draw_handing(&mut cx, h.window);
+    h.window
+        .update(&mut cx, |host, _, _| host.notify = true)
+        .unwrap();
+    let builds = h.handed_builds.get();
+    // Drawn and checked inside one update: a frame left dirty here would be
+    // drawn again by the flush that ends it, forever.
+    cx.update_window(h.window.into(), |_, window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        assert!(
+            !window.invalidator.is_dirty(),
+            "the frame asked for another to draw a view it built after its notification"
+        );
+    })
+    .unwrap();
+    assert!(
+        h.handed_builds.get() > builds,
+        "the notified view was built"
+    );
 }
 
 /// A root drawing a [`PaintHost`] as a cached view.
