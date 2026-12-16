@@ -91,6 +91,12 @@ pub struct ContextMenu {
     _window_deactivated: Subscription,
 }
 
+impl ContextMenu {
+    fn action(&self, level: usize, index: usize) -> Option<&MenuAction> {
+        self.levels.get(level)?.actions.get(index)
+    }
+}
+
 impl Workbench {
     /// `showContextMenu`: the menu's items whose `when` holds in the current context, anchored below `anchor`.
     /// Focus returns to the element focused before, when the menu hides.
@@ -276,6 +282,10 @@ impl Workbench {
     /// pointer went back to its item.
     fn context_menu_hover(&mut self, level: usize, index: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(menu) = self.context_menu.as_mut() else { return };
+        // A row of the last frame whose submenu closed or changed since.
+        if index.is_some_and(|index| menu.action(level, index).is_none()) {
+            return;
+        }
         menu.keyboard_navigation = false;
         for (at, open) in menu.levels.iter_mut().enumerate() {
             if at >= level {
@@ -421,11 +431,13 @@ impl Workbench {
     /// `ActionRunner.run`: a disabled item does nothing; else the menu hides and the command runs with its args.
     pub(super) fn run_context_menu_item(&mut self, level: usize, index: usize, alt: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(menu) = self.context_menu.as_ref() else { return };
-        if opens_beside(&menu.levels[level].actions[index]) {
+        // None for a row of the last frame whose submenu closed or changed since.
+        let Some(action) = menu.action(level, index) else { return };
+        if opens_beside(action) {
             // `SubmenuMenuActionViewItem.onClick`: a click opens the submenu.
             return self.open_context_submenu(level, index, true, window, cx);
         }
-        let MenuAction::Command { id, enabled: true, alt: alt_command, .. } = &menu.levels[level].actions[index] else { return };
+        let MenuAction::Command { id, enabled: true, alt: alt_command, .. } = action else { return };
         let id = match alt_command {
             Some((alt_id, _)) if alt => alt_id.clone(),
             _ => id.clone(),
@@ -618,7 +630,7 @@ impl Workbench {
             .children(menu.first_description.filter(|_| level == 0 && index == 0).map(|description| div().flex_none().opacity(0.7).child(description)))
             .child(trailing)
             .on_mouse_move(cx.listener(move |workbench, _, window, cx| {
-                if workbench.context_menu.as_ref().is_some_and(|menu| menu.levels[level].focused != Some(index) || menu.keyboard_navigation) {
+                if workbench.context_menu.as_ref().is_some_and(|menu| menu.levels.get(level).is_some_and(|open| open.focused != Some(index)) || menu.keyboard_navigation) {
                     workbench.context_menu_hover(level, Some(index), window, cx);
                 }
             }))
