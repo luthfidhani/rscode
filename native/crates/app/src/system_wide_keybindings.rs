@@ -80,6 +80,8 @@ pub trait ShortcutRegistry {
 /// `GlobalKeybindingsMainService`: one per app, shared by its workbench windows.
 pub struct GlobalShortcuts<R> {
     pub registry: R,
+    window_bindings: Vec<(u64, Vec<Candidate>)>,
+    active_order: Vec<u64>,
     bindings: Vec<Candidate>,
     registered: HashSet<String>,
     failed: HashSet<String>,
@@ -87,12 +89,16 @@ pub struct GlobalShortcuts<R> {
 
 impl<R: ShortcutRegistry> GlobalShortcuts<R> {
     pub fn new(registry: R) -> Self {
-        GlobalShortcuts { registry, bindings: Vec::new(), registered: HashSet::new(), failed: HashSet::new() }
+        GlobalShortcuts { registry, window_bindings: Vec::new(), active_order: Vec::new(), bindings: Vec::new(), registered: HashSet::new(), failed: HashSet::new() }
     }
 
-    /// `updateKeybindings` and `reconcile`: unregisters what is no longer wanted, registers the rest (retrying
-    /// earlier failures) and returns the labels that failed.
+    /// `updateKeybindings` and `reconcile`: stores `owner`'s bindings, registers the union across all open
+    /// windows, unregisters what no window wants, and returns the labels that failed.
     pub fn update(&mut self, candidates: Vec<Candidate>) -> Vec<String> {
+        self.update_window(0, candidates)
+    }
+
+    pub fn update_window(&mut self, owner: u64, candidates: Vec<Candidate>) -> Vec<String> {
         let mut bindings: Vec<Candidate> = Vec::new();
         for candidate in candidates {
             if bindings.iter().any(|binding| binding.accelerator == candidate.accelerator) {
@@ -101,7 +107,45 @@ impl<R: ShortcutRegistry> GlobalShortcuts<R> {
             }
             bindings.push(candidate);
         }
-        self.bindings = bindings;
+        if let Some((_, existing)) = self.window_bindings.iter_mut().find(|(id, _)| *id == owner) {
+            *existing = bindings;
+        } else {
+            self.window_bindings.push((owner, bindings));
+        }
+        self.reconcile()
+    }
+
+    pub fn remove_window(&mut self, owner: u64) {
+        self.window_bindings.retain(|(id, _)| *id != owner);
+        self.active_order.retain(|id| *id != owner);
+        self.reconcile();
+    }
+
+    pub fn note_window_activated(&mut self, owner: u64) {
+        self.active_order.retain(|id| *id != owner);
+        self.active_order.insert(0, owner);
+    }
+
+    fn reconcile(&mut self) -> Vec<String> {
+        let mut merged: Vec<Candidate> = Vec::new();
+        let mut seen = HashSet::new();
+        for &owner in &self.active_order {
+            if let Some((_, list)) = self.window_bindings.iter().find(|(id, _)| *id == owner) {
+                for candidate in list {
+                    if seen.insert(candidate.accelerator.clone()) {
+                        merged.push(candidate.clone());
+                    }
+                }
+            }
+        }
+        for (_, list) in &self.window_bindings {
+            for candidate in list {
+                if seen.insert(candidate.accelerator.clone()) {
+                    merged.push(candidate.clone());
+                }
+            }
+        }
+        self.bindings = merged;
 
         let unwanted: Vec<String> = self.registered.iter().filter(|accelerator| self.binding(accelerator).is_none()).cloned().collect();
         for accelerator in unwanted {
@@ -128,6 +172,23 @@ impl<R: ShortcutRegistry> GlobalShortcuts<R> {
     pub fn binding(&self, accelerator: &str) -> Option<&Candidate> {
         self.bindings.iter().find(|binding| binding.accelerator == accelerator)
     }
+
+    /// `onTrigger`: picks the most recently active open owner that bound `accelerator`, falling back to `open_owners` order.
+    pub fn target_for_accelerator(&self, accelerator: &str, open_owners: &[u64]) -> Option<(u64, &Candidate)> {
+        for &owner in &self.active_order {
+            if open_owners.contains(&owner)
+                && let Some(candidate) = self.window_bindings.iter().find(|(id, _)| *id == owner).and_then(|(_, list)| list.iter().find(|binding| binding.accelerator == accelerator))
+            {
+                return Some((owner, candidate));
+            }
+        }
+        for &owner in open_owners {
+            if let Some(candidate) = self.window_bindings.iter().find(|(id, _)| *id == owner).and_then(|(_, list)| list.iter().find(|binding| binding.accelerator == accelerator)) {
+                return Some((owner, candidate));
+            }
+        }
+        None
+    }
 }
 
 /// SystemWideKeybindingsContribution: the registrations once started, and the warnings each sync returns for
@@ -135,13 +196,18 @@ impl<R: ShortcutRegistry> GlobalShortcuts<R> {
 #[derive(Default)]
 pub struct SystemWide {
     pub shortcuts: Option<GlobalShortcuts<HotKeys>>,
-    candidates: Vec<Candidate>,
+    window_candidates: Vec<(u64, Vec<Candidate>)>,
+    active_order: Vec<u64>,
     warned_when_labels: HashSet<String>,
     reported_failures: Vec<String>,
 }
 
 impl SystemWide {
     pub fn set_keybindings(&mut self, items: &[Item]) -> Vec<String> {
+        self.set_window_keybindings(0, items)
+    }
+
+    pub fn set_window_keybindings(&mut self, owner: u64, items: &[Item]) -> Vec<String> {
         let selection = select(items);
         for rejection in &selection.unsupported {
             eprintln!("[SystemWideKeybindings] '{}' cannot be registered as a system-wide shortcut (only single key combinations are supported).", rejection.user_settings_label);
@@ -159,14 +225,46 @@ impl SystemWide {
         if !newly_warned.is_empty() {
             warnings.push(crate::nls::localize_args("vs/workbench/contrib/keybindings/electron-browser/systemWideKeybindings.contribution#systemWideKeybindings.whenIgnored", "The \"when\" clause is ignored for system-wide keybindings ({0}); they are always active while {1} is running.", &[&newly_warned.join(", "), crate::product::name_long()]));
         }
-        self.candidates = selection.candidates;
-        warnings.extend(self.sync());
+        if let Some((_, existing)) = self.window_candidates.iter_mut().find(|(id, _)| *id == owner) {
+            *existing = selection.candidates.clone();
+        } else {
+            self.window_candidates.push((owner, selection.candidates.clone()));
+        }
+        if let Some(shortcuts) = self.shortcuts.as_mut() {
+            shortcuts.update_window(owner, selection.candidates);
+        }
+        warnings.extend(self.sync_failures());
         warnings
     }
 
+    pub fn remove_window(&mut self, owner: u64) {
+        self.window_candidates.retain(|(id, _)| *id != owner);
+        self.active_order.retain(|id| *id != owner);
+        if let Some(shortcuts) = self.shortcuts.as_mut() {
+            shortcuts.remove_window(owner);
+        }
+        let _ = self.sync_failures();
+    }
+
+    pub fn note_window_activated(&mut self, owner: u64) {
+        self.active_order.retain(|id| *id != owner);
+        self.active_order.insert(0, owner);
+        if let Some(shortcuts) = self.shortcuts.as_mut() {
+            shortcuts.note_window_activated(owner);
+        }
+    }
+
     pub fn start(&mut self, hot_keys: HotKeys) -> Option<String> {
-        self.shortcuts = Some(GlobalShortcuts::new(hot_keys));
-        self.sync()
+        let mut shortcuts = GlobalShortcuts::new(hot_keys);
+        for &owner in self.active_order.iter().rev() {
+            shortcuts.note_window_activated(owner);
+        }
+        let existing: Vec<(u64, Vec<Candidate>)> = self.window_candidates.clone();
+        for (owner, candidates) in existing {
+            shortcuts.update_window(owner, candidates);
+        }
+        self.shortcuts = Some(shortcuts);
+        self.sync_failures()
     }
 
     /// The binding of the hot key Carbon reported pressed.
@@ -175,9 +273,17 @@ impl SystemWide {
         shortcuts.binding(shortcuts.registry.accelerator(id)?)
     }
 
-    fn sync(&mut self) -> Option<String> {
+    /// The target window owner and binding for a pressed hot key.
+    pub fn pressed_target(&self, id: u32, open_owners: &[u64]) -> Option<(u64, Candidate)> {
+        let shortcuts = self.shortcuts.as_ref()?;
+        let accelerator = shortcuts.registry.accelerator(id)?;
+        let (owner, candidate) = shortcuts.target_for_accelerator(accelerator, open_owners)?;
+        Some((owner, candidate.clone()))
+    }
+
+    fn sync_failures(&mut self) -> Option<String> {
         let shortcuts = self.shortcuts.as_mut()?;
-        let mut failed = shortcuts.update(self.candidates.clone());
+        let mut failed: Vec<String> = shortcuts.bindings.iter().filter(|binding| shortcuts.failed.contains(&binding.accelerator)).map(|binding| binding.user_settings_label.clone()).collect();
         failed.sort();
         if failed == self.reported_failures {
             return None;

@@ -130,6 +130,7 @@ impl Workbench {
         cx.observe_window_activation(window, |workbench, window, cx| {
             workbench.host.send("ExtHostWindow", "$onDidChangeWindowFocus", vec![json!(window.is_window_active())]);
             if window.is_window_active() {
+                workbench.system_wide_window_activated();
                 workbench.window_activated(None, cx);
             } else {
                 workbench.cancel_keybinding_repeat();
