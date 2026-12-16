@@ -91,7 +91,6 @@ impl Workbench {
             true => height <= space_above.min(size.height),
             false => height > space_below.min(size.height),
         };
-        let top = if above { anchor_top - size.height } else { anchor_top + font.line_height };
         // contentHoverWidget.ts `_updateMaxDimensions` and `_findMaximumRenderingHeight`.
         let last_size = self.content_hover.last_size;
         // contentWidgets.ts `_getMaxWidth`: an overflowing widget keeps OVERFLOWING_WIDGET_WINDOW_PADDING from both window edges.
@@ -99,6 +98,8 @@ impl Workbench {
         let max_width = (editor_bounds.size.width * 0.66).max(750.).max(last_size.0).min(page_max_width);
         let space = if above { space_above } else { space_below };
         let max_height = (editor_bounds.size.height / 4.).max(250.).max(last_size.1).min(space);
+        let (top, placed_height) = hover_top_and_height(anchor_top, font.line_height, size.height, max_height, user_size.is_some(), above);
+        size.height = placed_height;
         let limits = ResizeLimits {
             min: (self.content_hover.natural_width.get().map_or(MIN_WIDTH, |width| (width + 2.).min(MIN_WIDTH)), font.line_height + 8.),
             max: (max_width, max_height + 2.),
@@ -686,6 +687,12 @@ pub(super) fn marker_accessible_content(marker: &Marker) -> String {
     lines.join("\n")
 }
 
+fn hover_top_and_height(anchor_top: f32, line_height: f32, size_height: f32, max_height: f32, user_resized: bool, above: bool) -> (f32, f32) {
+    let height = if user_resized { size_height } else { size_height.min(max_height + 2.) };
+    let top = if above { anchor_top - height } else { anchor_top + line_height };
+    (top, height)
+}
+
 #[test]
 fn editor_localization_hover_keeps_the_provider_diagnostic() {
     let marker = Marker::new("example", "file:///test", &serde_json::json!({"message": "Find {0}", "severity": ERROR})).unwrap();
@@ -695,4 +702,16 @@ fn editor_localization_hover_keeps_the_provider_diagnostic() {
         "vs/editor/contrib/hover/browser/markerHoverParticipant": {"diagnosticMessage": "{1} ({0})"}
     }));
     assert_eq!(marker_accessible_content(&marker), "Find {0} (Błąd)");
+}
+
+#[test]
+fn tall_unresized_hover_above_caps_height_at_max_height() {
+    // Tall unresized hover above: capped at max_height + 2 so bottom sits at anchor_top.
+    assert_eq!(hover_top_and_height(500., 20., 420., 250., false, true), (248., 252.));
+    // Short unresized hover above: keeps its measured height.
+    assert_eq!(hover_top_and_height(500., 20., 120., 250., false, true), (380., 120.));
+    // User-resized hover above: keeps the user's height.
+    assert_eq!(hover_top_and_height(500., 20., 420., 250., true, true), (80., 420.));
+    // Tall unresized hover below: caps height and anchors below the line.
+    assert_eq!(hover_top_and_height(500., 20., 420., 250., false, false), (520., 252.));
 }
