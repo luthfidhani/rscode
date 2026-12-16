@@ -278,6 +278,9 @@ impl Workbench {
         match event {
             Event::ChangeActive(handles) => {
                 let theme = handles.first().map_or_else(|| picker.current.clone(), |handle| picker.picks[*handle as usize].clone());
+                if theme.starts_with(BROWSE) {
+                    return;
+                }
                 let preview = cx.spawn_in(window, async move |workbench, cx| {
                     cx.background_executor().timer(PREVIEW_DELAY).await;
                     let _ = workbench.update(cx, |workbench, cx| workbench.set_theme(theme_type, &theme, SettingTarget::Preview, cx));
@@ -290,6 +293,12 @@ impl Workbench {
                 let Some(input) = self.quick_inputs.get(id) else { return };
                 let Some(&handle) = input.selected_handles().first() else { return };
                 let theme = picker.picks[handle as usize].clone();
+                // `ConfigureItem.EXTENSIONS_VIEW`: the theme stays as it was and the Extensions view searches the tag.
+                if let Some(tag) = theme.strip_prefix(BROWSE) {
+                    self.hide_quick_input_by_id(id, window, cx);
+                    drop(self.execute_command("workbench.extensions.search", vec![json!(tag)], window, cx));
+                    return;
+                }
                 if let Some(Owner::ColorThemes(picker)) = self.quick_inputs.owner_mut(id) {
                     picker.completed = true;
                     picker.preview = None;
@@ -448,6 +457,19 @@ fn manage_extension_button() -> Button {
 
 /// The `selectTheme` picks without a preferred color scheme: light, dark, then high contrast themes, each
 /// group headed by a separator (`toEntries`), with the settings id of each item by handle.
+/// A pick that is no theme: the Extensions view's search for a Marketplace tag.
+const BROWSE: &str = "\0browse:";
+
+/// themes.contribution.ts `configurationEntry`: the first pick, `$(plus)` and the message.
+/// Shown only with a gallery (`supportsExtensionGalleryResources`), which tests do not have.
+fn browse_entry(entries: &mut Vec<Entry>, picks: &mut Vec<String>, key: &str, message: &str, tag: &str) {
+    if cfg!(test) {
+        return;
+    }
+    entries.push(Entry::Item(Item { handle: picks.len() as i64, label: format!("$(plus) {}", localize_key(Some(key), message)), ..Item::default() }));
+    picks.push(format!("{BROWSE}{tag}"));
+}
+
 fn color_theme_entries(themes: &[ColorThemeEntry]) -> (Vec<Entry>, Vec<String>) {
     type ThemeGroup = (&'static str, &'static str, fn(ThemeKind) -> bool);
     let groups: [ThemeGroup; 3] = [
@@ -456,6 +478,7 @@ fn color_theme_entries(themes: &[ColorThemeEntry]) -> (Vec<Entry>, Vec<String>) 
         ("vs/workbench/contrib/themes/browser/themes.contribution#themes.category.hc", "high contrast themes", ThemeKind::is_high_contrast),
     ];
     let (mut entries, mut picks) = (Vec::new(), Vec::new());
+    browse_entry(&mut entries, &mut picks, "vs/workbench/contrib/themes/browser/themes.contribution#browseColorThemes", "Browse Additional Color Themes...", "category:themes");
     for (key, label, in_group) in groups {
         let mut group: Vec<&ColorThemeEntry> = themes.iter().filter(|theme| in_group(theme.kind)).collect();
         group.sort_by(|a, b| is_pinned(b).cmp(&is_pinned(a)).then_with(|| locale_compare(&a.label, &b.label)));
@@ -479,8 +502,11 @@ fn color_theme_entries(themes: &[ColorThemeEntry]) -> (Vec<Entry>, Vec<String>) 
 /// The `selectIconTheme` picks: the "file icon themes" separator, None, then the themes by label (`toEntries`).
 fn file_icon_theme_entries(themes: &[crate::file_icons::FileIconThemeEntry]) -> (Vec<Entry>, Vec<String>) {
     let none = Item { handle: 0, label: localize_key(Some("vs/workbench/contrib/themes/browser/themes.contribution#noIconThemeLabel"), "None").into_owned(), description: Some(localize_key(Some("vs/workbench/contrib/themes/browser/themes.contribution#noIconThemeDesc"), "Disable File Icons").into_owned()), ..Item::default() };
-    let mut entries = vec![Entry::Separator(Some(localize_key(Some("vs/workbench/contrib/themes/browser/themes.contribution#fileIconThemeCategory"), "file icon themes").into_owned())), Entry::Item(none)];
-    let mut picks = vec![String::new()];
+    let (mut entries, mut picks) = (Vec::new(), Vec::new());
+    browse_entry(&mut entries, &mut picks, "vs/workbench/contrib/themes/browser/themes.contribution#installIconThemes", "Install Additional File Icon Themes...", "tag:icon-theme");
+    entries.push(Entry::Separator(Some(localize_key(Some("vs/workbench/contrib/themes/browser/themes.contribution#fileIconThemeCategory"), "file icon themes").into_owned())));
+    entries.push(Entry::Item(Item { handle: picks.len() as i64, ..none }));
+    picks.push(String::new());
     let mut sorted: Vec<_> = themes.iter().collect();
     sorted.sort_by(|a, b| locale_compare(&a.label, &b.label));
     for theme in sorted {
