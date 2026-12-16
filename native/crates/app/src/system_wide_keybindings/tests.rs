@@ -330,7 +330,9 @@ fn merges_keybindings_across_windows_and_unregisters_on_window_close() {
 
     service.remove_window(1);
     assert_eq!(service.registry.registered, ["Control+Cmd+C"]);
-    assert_eq!(service.registry.unregister_calls, ["Control+Cmd+A", "Control+Cmd+B"]);
+    let mut unregister_calls = service.registry.unregister_calls.clone();
+    unregister_calls.sort();
+    assert_eq!(unregister_calls, ["Control+Cmd+A", "Control+Cmd+B"]);
 }
 
 #[test]

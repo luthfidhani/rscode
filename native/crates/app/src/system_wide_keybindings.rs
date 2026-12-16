@@ -203,10 +203,6 @@ pub struct SystemWide {
 }
 
 impl SystemWide {
-    pub fn set_keybindings(&mut self, items: &[Item]) -> Vec<String> {
-        self.set_window_keybindings(0, items)
-    }
-
     pub fn set_window_keybindings(&mut self, owner: u64, items: &[Item]) -> Vec<String> {
         let selection = select(items);
         for rejection in &selection.unsupported {
@@ -265,12 +261,6 @@ impl SystemWide {
         }
         self.shortcuts = Some(shortcuts);
         self.sync_failures()
-    }
-
-    /// The binding of the hot key Carbon reported pressed.
-    pub fn pressed(&self, id: u32) -> Option<&Candidate> {
-        let shortcuts = self.shortcuts.as_ref()?;
-        shortcuts.binding(shortcuts.registry.accelerator(id)?)
     }
 
     /// The target window owner and binding for a pressed hot key.
