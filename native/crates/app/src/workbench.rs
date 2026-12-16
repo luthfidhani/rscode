@@ -457,6 +457,8 @@ pub struct Workbench {
     fold_mouse_down: Option<(usize, bool)>,
     /// Window x of the text area, recorded at paint, to turn a click into a column.
     text_area_left: Rc<Cell<f32>>,
+    /// The traffic lights' last offset from the window's top left (`title_bar`), NaN before the first title bar.
+    traffic_light_offset: Cell<f32>,
     /// The text area's window bounds at paint, where content widgets that may overflow it lay out.
     text_area_bounds: Rc<Cell<gpui::Bounds<f32>>>,
     editor_message: editor_message::EditorMessages,
@@ -926,6 +928,7 @@ impl Workbench {
             find: find_widget::FindWidget::new(cx),
             fold_mouse_down: None,
             text_area_left: Rc::default(),
+            traffic_light_offset: Cell::new(f32::NAN),
             text_area_bounds: Rc::default(),
             editor_message: Default::default(),
             inspect_tokens: Default::default(),
@@ -1524,6 +1527,15 @@ impl Workbench {
         let background = self.theme.opaque_on_workbench(if active { "titleBar.activeBackground" } else { "titleBar.inactiveBackground" }).or_else(|| self.theme.opaque_on_workbench("titleBar.activeBackground"));
         let opacity = if active { 1. } else { 0.6 };
         let command_center_visible = !compact && self.setting("window.commandCenter") != Value::Bool(false);
+        // titlebarPart.ts `updateWindowControls`: the title bar's height times the zoom factor places the traffic lights
+        // (window.ts `getMacOSWindowControlsPosition`); they keep their size, as Electron's do.
+        if cfg!(target_os = "macos") && !auxiliary {
+            let button = if is_tahoe_or_newer() { 14. } else { 16. };
+            let offset = ((self.title_bar_height(compact) * window.zoom_factor() - button) / 2.).floor();
+            if self.traffic_light_offset.replace(offset) != offset {
+                window.set_traffic_light_position(point(px(offset + 1.), px(offset)));
+            }
+        }
         // Linux (title_bar_style.rs): a window without the desktop's title bar draws the window controls and moves
         // itself; one with it shows the window title there (titlebarPart.ts `createTitle`).
         let draws_frame = title_bar_style::draws_window_frame(window);
@@ -1541,18 +1553,15 @@ impl Workbench {
             .id("command-center-center")
             .flex()
             .items_center()
-            // .command-center-center is 38vw wide plus its border (titlebarpart.css).
-            .w(px(viewport_width * 0.38 + 2.))
+            // Not upstream: the project's name alone, as Cursor's title bar, not a 38vw search box.
             .relative()
             .cursor_pointer()
             .h(px(24.))
-            .pl(px(8.))
-            .border_1()
+            .px(px(8.))
             .rounded(px(6.))
-            .bg(self.color(if self.command_center_debugging() { "commandCenter.debuggingBackground" } else { "commandCenter.background" }))
-            .border_color(self.color(if active { "commandCenter.border" } else { "commandCenter.inactiveBorder" }))
+            .when(self.command_center_debugging(), |center| center.bg(self.color("commandCenter.debuggingBackground")))
             .text_color(if active { self.color("commandCenter.foreground") } else { foreground })
-            .hover(|center| center.bg(self.color("commandCenter.activeBackground")).border_color(self.color("commandCenter.activeBorder")).text_color(self.color("commandCenter.activeForeground")))
+            .hover(|center| center.bg(self.color("commandCenter.activeBackground")).text_color(self.color("commandCenter.activeForeground")))
             .text_size(px(12.))
             // `.command-center-center.multiple`: 12px padding on each side, outside the 38vw; compact mode's toolbars
             // share the width (`flex: 1`) around commandCenterControl.ts's `circleSmallFilled` spacer.
