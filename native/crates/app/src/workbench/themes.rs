@@ -357,6 +357,38 @@ impl Workbench {
         }
     }
 
+    /// Reloads the active color theme from `color_themes`, e.g. after `contributes.colors` changes.
+    pub(crate) fn reload_color_theme(&mut self, cx: &mut Context<Self>) {
+        let settings = self.settings.lock().unwrap();
+        let configured = settings.get_value(Some(color_theme_setting_id(&settings, self.host_colors)), &Default::default());
+        drop(settings);
+        let target = configured.as_ref().and_then(|id| id.as_str()).map(str::to_owned).unwrap_or_else(|| self.theme.settings_id.clone());
+        if !self.load_color_theme(&target, cx) && target != self.theme.settings_id {
+            let current = self.theme.settings_id.clone();
+            self.load_color_theme(&current, cx);
+        }
+    }
+
+    fn load_color_theme(&mut self, settings_id: &str, cx: &mut Context<Self>) -> bool {
+        let Some(entry) = self.color_themes.iter().find(|entry| entry.settings_id == settings_id) else {
+            return false;
+        };
+        let theme = match entry.load() {
+            Ok(theme) => theme,
+            Err(error) => {
+                eprintln!("loading color theme {settings_id}: {error:#}");
+                return false;
+            }
+        };
+        self.theme = theme;
+        self.customize_theme();
+        self.semantic_tokens_settings_changed(true, cx);
+        self.host.send_color_theme(self.theme.kind);
+        self.host.send_syntax_highlighting_theme_changed();
+        cx.notify();
+        true
+    }
+
     /// `hostColorService.onDidChangeColorScheme` with `isPreferredColorSchemeChange`.
     pub fn host_color_scheme_changed(&mut self, cx: &mut Context<Self>) {
         let (previous, current) = (self.host_colors, host_color_scheme(cx));
@@ -392,21 +424,8 @@ impl Workbench {
     /// `workbench.colorTheme` unless previewing (`ThemeConfiguration.writeConfiguration`). A theme that fails to
     /// load leaves the current one, as the picker's error path does.
     pub fn set_color_theme(&mut self, settings_id: &str, target: SettingTarget, cx: &mut Context<Self>) {
-        if self.theme.settings_id != settings_id {
-            let Some(entry) = self.color_themes.iter().find(|entry| entry.settings_id == settings_id) else { return };
-            let theme = match entry.load() {
-                Ok(theme) => theme,
-                Err(error) => {
-                    eprintln!("loading color theme {settings_id}: {error:#}");
-                    return;
-                }
-            };
-            self.theme = theme;
-            self.customize_theme();
-            self.semantic_tokens_settings_changed(true, cx);
-            self.host.send_color_theme(self.theme.kind);
-            self.host.send_syntax_highlighting_theme_changed();
-            cx.notify();
+        if self.theme.settings_id != settings_id && !self.load_color_theme(settings_id, cx) {
+            return;
         }
         if target == SettingTarget::Preview {
             return;
