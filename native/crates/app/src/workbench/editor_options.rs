@@ -2,6 +2,7 @@
 //! `validate`, read for a code editor with its language's `[lang]` block or, outside one, from the configuration.
 
 use config::configuration::Overrides;
+use config::service::Settings;
 use serde_json::{Value, json};
 
 use super::Workbench;
@@ -9,19 +10,26 @@ use super::editor_view::font_info::{FONT_LIGATURES_OFF, FONT_LIGATURES_ON};
 use crate::editor::OpenEditor;
 
 /// editorOptions.ts `IEditorOption`: the setting and its `validate`, which falls back to the option's default.
-pub(super) struct EditorOption<T> {
+pub(crate) struct EditorOption<T> {
     pub(super) key: &'static str,
     validate: fn(&Value) -> T,
+}
+
+impl<T> EditorOption<T> {
+    /// textEditor.ts / textResourceConfigurationService.ts: the option for a code editor's resource and language.
+    pub(crate) fn read(&self, settings: &Settings, editor: &OpenEditor) -> T {
+        let document = editor.document();
+        let overrides = Overrides { resource: Some(&document.path), override_identifier: Some(&document.language_id) };
+        let value = settings.get_value(Some(self.key), &overrides);
+        (self.validate)(value.as_ref().unwrap_or(&Value::Null))
+    }
 }
 
 impl Workbench {
     /// textEditor.ts `updateEditorConfiguration`: a code editor's option, read for its resource and language
     /// (textResourceConfigurationService.ts), so a `[lang]` block overrides it.
     pub(super) fn editor_option<T>(&self, editor: &OpenEditor, option: &EditorOption<T>) -> T {
-        let document = editor.document();
-        let overrides = Overrides { resource: Some(&document.path), override_identifier: Some(&document.language_id) };
-        let value = self.settings.lock().unwrap().get_value(Some(option.key), &overrides);
-        (option.validate)(value.as_ref().unwrap_or(&Value::Null))
+        option.read(&self.settings.lock().unwrap(), editor)
     }
 
     /// `editor_option` of the active code editor, the one `with_group` and `with_code_editor` put under the mouse,
@@ -127,7 +135,7 @@ pub(super) const RENAME_ENABLE_PREVIEW: EditorOption<bool> = EditorOption { key:
 pub(super) const RENDER_CONTROL_CHARACTERS: EditorOption<bool> = EditorOption { key: "editor.renderControlCharacters", validate: |value| boolean(value, true) };
 pub(super) const RENDER_WHITESPACE: EditorOption<&str> = EditorOption { key: "editor.renderWhitespace", validate: |value| string_set(value, "selection", &["none", "boundary", "selection", "trailing", "all"]) };
 pub(super) const ROUNDED_SELECTION: EditorOption<bool> = EditorOption { key: "editor.roundedSelection", validate: |value| boolean(value, true) };
-pub(super) const SCROLL_BEYOND_LAST_LINE: EditorOption<bool> = EditorOption { key: "editor.scrollBeyondLastLine", validate: |value| boolean(value, true) };
+pub(crate) const SCROLL_BEYOND_LAST_LINE: EditorOption<bool> = EditorOption { key: "editor.scrollBeyondLastLine", validate: |value| boolean(value, true) };
 pub(super) const SCROLL_ON_MIDDLE_CLICK: EditorOption<bool> = EditorOption { key: "editor.scrollOnMiddleClick", validate: |value| boolean(value, false) };
 /// `EditorScrollbar.validate`: clamped to 0 to 1000.
 pub(super) const SCROLLBAR_HORIZONTAL_SCROLLBAR_SIZE: EditorOption<usize> = EditorOption { key: "editor.scrollbar.horizontalScrollbarSize", validate: |value| clamped_int(value, 12, 0, 1000) };

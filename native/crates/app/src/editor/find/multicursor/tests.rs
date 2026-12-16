@@ -5,7 +5,7 @@ use crate::editor::edit::tests::editor;
 use crate::editor::find::controller::{FindOptions, QueryOptions};
 use crate::editor::word_operations::DEFAULT_WORD_SEPARATORS;
 
-const VIEWPORT: Viewport = Viewport { width: 800., height: 600., char_width: 7.2, line_height: 18., sticky_scroll_lines: 0, top_whitespace: 0., stop_rendering_line_after: None, vertical_scrollbar_width: 14., horizontal_scrollbar_height: 12. };
+const VIEWPORT: Viewport = Viewport { width: 800., height: 600., char_width: 7.2, line_height: 18., sticky_scroll_lines: 0, top_whitespace: 0., stop_rendering_line_after: None, vertical_scrollbar_width: 14., horizontal_scrollbar_height: 12., scroll_beyond_last_line: true };
 
 #[derive(Clone, Copy, Debug)]
 enum Action {

@@ -56,6 +56,22 @@ fn view_states_round_trip_through_the_memento_oldest_first() {
 }
 
 #[test]
+fn restore_clamps_scroll_with_the_editors_scroll_beyond_setting() {
+    let mut group = EditorGroup::default();
+    // A previous editor left scrollBeyondLastLine off on the group's viewport.
+    group.viewport = Viewport { width: 800., height: 200., char_width: 8., scroll_beyond_last_line: false, ..Viewport::default() };
+    group.open(file(&long_text()), false);
+    let beyond = Viewport { scroll_beyond_last_line: true, ..group.viewport };
+    group.editors[0].set_scroll(1e9, 0., beyond);
+    let scroll = group.editors[0].scroll.top;
+    assert!(scroll > group.editors[0].scroll_height(group.viewport) - group.viewport.height);
+    group.close(0);
+    assert!(!group.viewport.scroll_beyond_last_line);
+    group.open(file(&long_text()), false);
+    assert_eq!(group.editors[0].scroll.top, scroll);
+}
+
+#[test]
 fn restore_view_state_off_does_not_restore_a_new_editor() {
     let user = std::env::temp_dir().join(format!("rscode-restore-view-state-{}", std::process::id()));
     std::fs::create_dir_all(&user).unwrap();
@@ -69,4 +85,30 @@ fn restore_view_state_off_does_not_restore_a_new_editor() {
     group.close(0);
     group.open(file("a\nb\nc"), false);
     assert_eq!(group.editors[0].selections, [Selection::default()]);
+}
+
+/// editorOptions.ts `boolean`: the string `"false"` is off; restore must use the same validator as the viewport.
+#[test]
+fn restore_clamps_scroll_when_scroll_beyond_is_string_false() {
+    let user = std::env::temp_dir().join(format!("rscode-scroll-beyond-string-{}", std::process::id()));
+    std::fs::create_dir_all(&user).unwrap();
+    std::fs::write(user.join("settings.json"), r#"{ "editor.scrollBeyondLastLine": "false" }"#).unwrap();
+    let settings = config::service::Settings::load(config::registry::Registry::with_extensions(&[]), user.clone(), None);
+    std::fs::remove_dir_all(&user).unwrap();
+
+    let mut group = EditorGroup::default();
+    group.disposed.settings = Some(std::sync::Arc::new(std::sync::Mutex::new(settings)));
+    // The group's viewport may still say beyond is on from a previous editor.
+    group.viewport = Viewport { width: 800., height: 200., char_width: 8., scroll_beyond_last_line: true, ..Viewport::default() };
+    group.open(file(&long_text()), false);
+    let beyond = Viewport { scroll_beyond_last_line: true, ..group.viewport };
+    group.editors[0].set_scroll(1e9, 0., beyond);
+    let unclamped = group.editors[0].scroll.top;
+    let off = Viewport { scroll_beyond_last_line: false, ..group.viewport };
+    let clamped = (group.editors[0].scroll_height(off).trunc() - off.height.trunc()).max(0.);
+    assert!(unclamped > clamped);
+    group.close(0);
+
+    group.open(file(&long_text()), false);
+    assert_eq!(group.editors[0].scroll.top, clamped);
 }

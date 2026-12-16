@@ -101,7 +101,7 @@ mod tests {
     fn sticky_lines_come_from_the_document_symbols(cx: &mut TestAppContext) {
         let text = (1..=40).map(|line| format!("line {line}")).collect::<Vec<_>>().join("\n");
         let (workbench, cx, receiver, _) = open(cx, "sticky-outline", &text);
-        let viewport = Viewport { width: 400., height: 360., char_width: 7.2, line_height: 18., sticky_scroll_lines: 5, top_whitespace: 0., stop_rendering_line_after: None, vertical_scrollbar_width: 14., horizontal_scrollbar_height: 12. };
+        let viewport = Viewport { width: 400., height: 360., char_width: 7.2, line_height: 18., sticky_scroll_lines: 5, top_whitespace: 0., stop_rendering_line_after: None, vertical_scrollbar_width: 14., horizontal_scrollbar_height: 12., scroll_beyond_last_line: true };
         let sticky_lines = |cx: &mut gpui::VisualTestContext| {
             workbench.update(cx, |workbench, _| {
                 let editor = workbench.editors.active_mut().unwrap();

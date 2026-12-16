@@ -923,7 +923,8 @@ impl Workbench {
                 let tops = side_line_tops(&rows, side, editor.document().lines.len(), line_height, variant.placeholder_height);
                 // `getBottomForLineNumber(lineCount)`: the room is measured from the end of the last line.
                 let content_bottom = tops.iter().rev().find_map(|top| *top).map_or(0., |top| top + line_height);
-                let viewport = Viewport { width: width - content_left, height: file_height - variant.header_height - variant.content_bottom_padding, char_width: metrics.char_width, line_height, top_whitespace: 0., ..self.editors.viewport };
+                // diffEditorItemTemplate.ts: `scrollBeyondLastLine: false`.
+                let viewport = Viewport { width: width - content_left, height: file_height - variant.header_height - variant.content_bottom_padding, char_width: metrics.char_width, line_height, top_whitespace: 0., scroll_beyond_last_line: false, ..self.editors.viewport };
                 let room = Span { top: input.scroll_top - top, bottom: input.scroll_top - top + input.view_height.get() };
                 // `getScrollableHeight`: the widgets reach as far below the content as the window is tall.
                 let host = FloatingHost { model_id: editor.model_id, viewport, scroll: Scroll::default(), scrollable_height: content_bottom + window_height, tops: Some(tops), room: Some(room) };
