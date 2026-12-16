@@ -789,6 +789,7 @@ impl Workbench {
                 eprintln!("[File Watcher] {}: {error}", folder.display());
             }
         }
+        self.file_changes.set_workspace_watcher(&watcher);
         self.text_files.watcher = Some(watcher);
         self.watch_visible_file();
         cx.spawn(async move |workbench, cx| {

@@ -167,10 +167,20 @@ type Subscriber = Arc<dyn Fn(&[Change]) + Send + Sync>;
 struct Subscribers {
     next: u64,
     listeners: Vec<(u64, Subscriber)>,
+    workspace: Weak<Mutex<HashMap<u64, Watch>>>,
 }
 
 impl FileChanges {
-    /// `listener` hears every later `publish` until the subscription drops. It runs on the publisher's thread, the
+    /// Associate the window's live recursive watches with the batches it publishes. Neither side owns the other.
+    pub fn set_workspace_watcher(&self, watcher: &Watcher) {
+        self.0.lock().unwrap().workspace = Arc::downgrade(&watcher.watches);
+        if let Some(target) = watcher.restart_target.get() {
+            let _ = target.workspace_changes.set(Arc::downgrade(&self.0));
+        }
+    }
+
+    /// `listener` hears every later `publish` until the subscription drops. An empty batch signals that coverage
+    /// may have gone away (parcelWatcher.ts `onDidStop`). It runs on the publisher's thread, the
     /// watcher's: it must not block or call back into the watcher.
     pub fn subscribe(&self, listener: impl Fn(&[Change]) + Send + Sync + 'static) -> FileChangesSubscription {
         let mut subscribers = self.0.lock().unwrap();
@@ -193,6 +203,20 @@ impl FileChanges {
 pub struct FileChangesSubscription {
     changes: Weak<Mutex<Subscribers>>,
     id: u64,
+}
+
+impl FileChangesSubscription {
+    /// parcelWatcher.ts `subscribe`: only reuse a live registration that delivers this exact path. In particular,
+    /// the workspace folder list alone cannot say whether a watch failed, filtered the file or followed a link.
+    pub fn covers_file(&self, path: &Path) -> bool {
+        let Some(changes) = self.changes.upgrade() else { return false };
+        let Some(watches) = changes.lock().unwrap().workspace.upgrade() else { return false };
+        let Ok(real) = std::fs::canonicalize(path) else { return false };
+        if !real.is_file() {
+            return false;
+        }
+        watches.lock().unwrap().values().any(|watch| watch.registered && watch.recursive && watch.covers(&real).as_deref() == Some(path))
+    }
 }
 
 impl Drop for FileChangesSubscription {
@@ -237,6 +261,9 @@ impl Drop for Watcher {
     fn drop(&mut self) {
         self.on_changes.lock().unwrap().take();
         self.errors.lock().unwrap().on_error.take();
+        if let Some(target) = self.restart_target.get() {
+            target.coverage_changed(true);
+        }
     }
 }
 
@@ -323,14 +350,21 @@ impl Watcher {
         }
         drop(fs_events);
         drop(watches);
+        if watch.recursive {
+            self.polled().coverage_changed(false);
+        }
         if suspended && let Err(error) = poll_suspended(self.polled()) {
             eprintln!("[File Watcher] {error}");
         }
     }
 
     fn polled(&self) -> Polled {
+        if let Some(target) = self.restart_target.get() {
+            return target.clone();
+        }
         Polled {
             watches: Arc::downgrade(&self.watches),
+            workspace_changes: Arc::default(),
             fs_events: Arc::downgrade(&self.fs_events),
             on_changes: Arc::downgrade(&self.on_changes),
             errors: Arc::downgrade(&self.errors),
@@ -343,10 +377,25 @@ impl Watcher {
 #[derive(Clone)]
 struct Polled {
     watches: Weak<Mutex<HashMap<u64, Watch>>>,
+    workspace_changes: Arc<OnceLock<Weak<Mutex<Subscribers>>>>,
     fs_events: Weak<Mutex<Backend>>,
     on_changes: Weak<Callback>,
     errors: Weak<Errors>,
     recursive_roots: Weak<RecursiveRoots>,
+}
+
+impl Polled {
+    fn coverage_changed(&self, dropped: bool) {
+        let Some(changes) = self.workspace_changes.get().and_then(Weak::upgrade) else { return };
+        if dropped {
+            let mut subscribers = changes.lock().unwrap();
+            // A replacement may have already taken over the window's stream.
+            if subscribers.workspace.ptr_eq(&self.watches) {
+                subscribers.workspace = Weak::new();
+            }
+        }
+        FileChanges(changes).publish(&[]);
+    }
 }
 
 /// One thread polls the suspended watches of every watcher, as long as one has any.
@@ -777,7 +826,10 @@ impl Handler {
             match notify_backend(self.clone()) {
                 Ok(backend) => break backend,
                 Err(error) if is_out_of_handles(&error) && Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
-                Err(error) => return eprintln!("[File Watcher] {error}"),
+                Err(error) => {
+                    polled.coverage_changed(false);
+                    return eprintln!("[File Watcher] {error}");
+                }
             }
         };
         let mut watches = watches.lock().unwrap();
@@ -795,8 +847,11 @@ impl Handler {
         }
         drop(fs_events);
         drop(watches);
-        if suspended && let Err(error) = poll_suspended(polled.clone()) {
-            eprintln!("[File Watcher] {error}");
+        if suspended {
+            polled.coverage_changed(false);
+            if let Err(error) = poll_suspended(polled.clone()) {
+                eprintln!("[File Watcher] {error}");
+            }
         }
     }
 }
@@ -905,8 +960,11 @@ fn deliver_batches(receiver: &Receiver<Change>, watches: &Mutex<HashMap<u64, Wat
                 }
             }
         }
-        if !deleted_roots.is_empty() && let Err(error) = poll_suspended(polled.clone()) {
-            eprintln!("[File Watcher] {error}");
+        if !deleted_roots.is_empty() {
+            polled.coverage_changed(false);
+            if let Err(error) = poll_suspended(polled.clone()) {
+                eprintln!("[File Watcher] {error}");
+            }
         }
         let changes = coalesce(covered);
         if !changes.is_empty()
@@ -1650,6 +1708,37 @@ mod tests {
         let mut delivered: Vec<&OsStr> = seen.iter().map(|change| change.path.as_os_str()).collect();
         delivered.dedup();
         assert_eq!(delivered, [file.as_os_str()]);
+    }
+
+    #[test]
+    fn only_live_included_workspace_files_can_reuse_the_stream() {
+        let dir = std::env::temp_dir().join(format!("files-watch-reuse-{}", std::process::id()));
+        let src = dir.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let file = src.join("file.ts");
+        let excluded = src.join("excluded.ts");
+        let outside = dir.join("outside.ts");
+        for path in [&file, &excluded, &outside] {
+            std::fs::write(path, "").unwrap();
+        }
+        let changes = FileChanges::default();
+        let subscription = changes.subscribe(|_| {});
+        let mut window = Watcher::new(|_| {}).unwrap();
+        window.watch(1, &src, true, &["**/excluded.ts".into()]).unwrap();
+        changes.set_workspace_watcher(&window);
+        assert!(subscription.covers_file(&file));
+        assert!(!subscription.covers_file(&src));
+        assert!(!subscription.covers_file(&excluded));
+        assert!(!subscription.covers_file(&outside));
+        assert!(!subscription.covers_file(&src.join("missing.ts")));
+        let mut replacement = Watcher::new(|_| {}).unwrap();
+        replacement.watch(2, &dir, true, &[]).unwrap();
+        changes.set_workspace_watcher(&replacement);
+        drop(window);
+        assert!(subscription.covers_file(&outside));
+        replacement.unwatch(2);
+        assert!(!subscription.covers_file(&file));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
