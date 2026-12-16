@@ -444,6 +444,7 @@ fn running_extensions_reload_the_current_theme_with_contributed_colors(cx: &mut 
     let dir = std::env::temp_dir().join(format!("code-gpui-theme-reload-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("User")).unwrap();
+    std::fs::write(dir.join("User/settings.json"), r#"{ "workbench.colorTheme": "Dark Modern" }"#).unwrap();
 
     let settings = Settings::load(Registry::with_extensions(&[]), dir.join("User"), None);
     let theme = load_theme(std::slice::from_ref(&theme_defaults), "Dark Modern").unwrap();
