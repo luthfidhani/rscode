@@ -274,10 +274,11 @@ impl OpenEditor {
         self.set_heads_past_injections(heads);
     }
 
-    /// `cursorUp`/`cursorDown`: from a selection's start or end, keeping the visible column through short lines.
-    pub fn move_vertically(&mut self, down: bool, select: bool) {
+    /// `cursorUp`/`cursorDown` and `cursorPageUp`/`cursorPageDown`: `count` lines from a selection's start or end,
+    /// keeping the visible column through short lines.
+    pub fn move_vertically(&mut self, down: bool, select: bool, count: usize) {
         if self.wraps() {
-            return self.move_vertically_in_view(down, select);
+            return self.move_vertically_in_view(down, select, count);
         }
         let tab_size = self.document().indentation.tab_size;
         let hidden = self.folding.hidden().to_vec();
@@ -290,7 +291,7 @@ impl OpenEditor {
                 (false, false) => (selection.start(), if selection.start() == selection.head { head_past } else { 0 }),
                 (false, true) => (selection.end(), if selection.end() == selection.head { head_past } else { 0 }),
             };
-            cursor::vertical_over_injections(lines, &injected, &hidden, from, past, leftover, down, tab_size)
+            cursor::vertical_over_injections(lines, &injected, &hidden, from, past, leftover, down, count, tab_size)
         });
         self.set_heads_past_all_injections(down);
     }
@@ -1723,11 +1724,30 @@ pub(super) mod tests {
         editor.move_horizontally(false, false);
         assert_eq!(editor.selection(), Selection::caret(at(0, 1)));
         editor.move_to(at(0, 4), false);
-        editor.move_vertically(true, false);
-        editor.move_vertically(true, true);
+        editor.move_vertically(true, false, 1);
+        editor.move_vertically(true, true, 1);
         assert_eq!(editor.selection(), Selection { anchor: at(1, 1), head: at(2, 4) });
         editor.select_all();
         assert_eq!(editor.selection().head, at(2, 4));
+    }
+
+    /// cursorMoveCommand.test.ts "move up by cursor move command" and "move up and down with tabs by cursor move
+    /// command" (columns 0-based here).
+    #[test]
+    fn vertical_moves_go_count_lines_and_keep_the_visible_column() {
+        let mut editor = editor("    \tMy First Line\t \n\tMy Second Line\n    Third Line🐶\n\n1", "\n");
+        editor.move_to(at(2, 4), false);
+        editor.move_vertically(false, false, 2);
+        assert_eq!(editor.selection(), Selection::caret(at(0, 4)));
+        editor.move_vertically(false, false, 1);
+        assert_eq!(editor.selection(), Selection::caret(at(0, 0)));
+        editor.move_to(at(0, 4), false);
+        editor.move_vertically(true, false, 4);
+        assert_eq!(editor.selection(), Selection::caret(at(4, 1)));
+        for expected in [at(3, 0), at(2, 4), at(1, 1), at(0, 4)] {
+            editor.move_vertically(false, false, 1);
+            assert_eq!(editor.selection(), Selection::caret(expected));
+        }
     }
 
     /// A paste without clipboard metadata.

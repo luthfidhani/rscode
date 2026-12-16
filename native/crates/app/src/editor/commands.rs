@@ -14,6 +14,10 @@ pub const IDS: &[&str] = &[
     "editor.action.focusPreviousCursor",
     "removeSecondaryCursors",
     "cancelSelection",
+    "cursorPageUp",
+    "cursorPageUpSelect",
+    "cursorPageDown",
+    "cursorPageDownSelect",
     "cursorColumnSelectLeft",
     "cursorColumnSelectRight",
     "cursorColumnSelectUp",
@@ -62,6 +66,10 @@ pub fn run(editor: &mut OpenEditor, command: &str, viewport: Viewport) -> Option
         "editor.action.focusPreviousCursor" => editor.focus_next_cursor(false),
         "removeSecondaryCursors" => return editor.remove_secondary_cursors(),
         "cancelSelection" => return editor.cancel_selection(),
+        "cursorPageUp" | "cursorPageUpSelect" | "cursorPageDown" | "cursorPageDownSelect" => {
+            editor.move_vertically(command.starts_with("cursorPageDown"), command.ends_with("Select"), page_size);
+            Reveal::All
+        }
         "cursorColumnSelectLeft" => editor.column_select_horizontally(false),
         "cursorColumnSelectRight" => editor.column_select_horizontally(true),
         "cursorColumnSelectUp" => editor.column_select_vertically(false, 1),
@@ -75,7 +83,7 @@ pub fn run(editor: &mut OpenEditor, command: &str, viewport: Viewport) -> Option
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::editor::{EditorGroup, TextDocument};
+    use crate::editor::{EditorGroup, Position, Selection, TextDocument};
 
     #[test]
     fn run_knows_every_registered_id() {
@@ -91,5 +99,37 @@ mod tests {
                 assert!(run(editor, id, viewport).is_some(), "{id}");
             }
         }
+    }
+
+    /// coreCommands.ts `CursorPageUp`, `CursorPageDown` and their `Select` forms: `pageSize` lines, keeping the column,
+    /// and the document's edge when there are fewer lines left.
+    #[test]
+    fn page_commands_move_a_page_of_lines() {
+        let languages = crate::languages::Languages::new(&[]);
+        let text = (0..20).map(|line| format!("line {line}")).collect::<Vec<_>>().join("\n");
+        let document = TextDocument::from_bytes("file", std::path::Path::new("/a.txt"), text.as_bytes(), None, &languages, &crate::default_settings().lock().unwrap());
+        let mut group = EditorGroup::default();
+        group.open(document, false);
+        let viewport = Viewport { height: 7. * group.viewport.line_height, ..group.viewport };
+        assert_eq!(viewport.page_size(), 5);
+        let editor = group.active_mut().unwrap();
+        let at = Position::new;
+        editor.move_to(at(0, 2), false);
+        assert_eq!(run(editor, "cursorPageDown", viewport), Some(Reveal::All));
+        assert_eq!(editor.selection(), Selection::caret(at(5, 2)));
+        run(editor, "cursorPageDownSelect", viewport);
+        assert_eq!(run(editor, "cursorPageDownSelect", viewport), Some(Reveal::All));
+        assert_eq!(editor.selection(), Selection { anchor: at(5, 2), head: at(15, 2) });
+        assert_eq!(run(editor, "cursorPageUpSelect", viewport), Some(Reveal::All));
+        assert_eq!(editor.selection(), Selection { anchor: at(5, 2), head: at(10, 2) });
+        // Without Shift a selection goes up from its start.
+        assert_eq!(run(editor, "cursorPageUp", viewport), Some(Reveal::All));
+        assert_eq!(editor.selection(), Selection::caret(at(0, 2)));
+        editor.move_to(at(17, 2), false);
+        run(editor, "cursorPageDown", viewport);
+        assert_eq!(editor.selection(), Selection::caret(at(19, 7)));
+        editor.move_to(at(3, 2), false);
+        run(editor, "cursorPageUp", viewport);
+        assert_eq!(editor.selection(), Selection::caret(at(0, 0)));
     }
 }

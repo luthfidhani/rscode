@@ -95,18 +95,18 @@ fn cursor_moves_stop_after_an_inlay_hint() {
     assert_eq!(editor.line_layout(1).cursor_x(2, 1), 5.);
     // Down onto the hint's column lands after it, up before it.
     editor.set_selections(vec![crate::editor::Selection::caret(Position::new(0, 2))]);
-    editor.move_vertically(true, false);
+    editor.move_vertically(true, false, 1);
     assert_eq!(head(&editor), (2, 1));
     editor.set_selections(vec![crate::editor::Selection::caret(Position::new(2, 2))]);
-    editor.move_vertically(false, false);
+    editor.move_vertically(false, false, 1);
     assert_eq!(head(&editor), (2, 0));
     // `MoveOperations.vertical` counts the hint's chars of the view line "f(abc1);abc": down from "f(1|" keeps visible
     // column 6, up from "abcd|" lands in the hint and goes before it.
     editor.set_selections(vec![crate::editor::Selection::caret(Position::new(1, 3))]);
-    editor.move_vertically(true, false);
+    editor.move_vertically(true, false, 1);
     assert_eq!(editor.selection().head, Position::new(2, 4));
     editor.set_selections(vec![crate::editor::Selection::caret(Position::new(2, 4))]);
-    editor.move_vertically(false, false);
+    editor.move_vertically(false, false, 1);
     assert_eq!(head(&editor), (2, 0));
     // End goes to the view line's max column, after a hint at the line's end.
     editor.move_to_line_edge(true, false);
