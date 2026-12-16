@@ -920,6 +920,41 @@ impl Workbench {
         self.text_files.stats.insert(key, disk);
         cx.notify();
     }
+
+    /// `FileService.onDidFilesChange` for a non-disk scheme (for example `git:`): reloads a clean open model
+    /// through its extension host provider (`resolveTextContent`) and applies the update via `update_model`.
+    pub(crate) fn reload_provider_model(&mut self, uri: &Value, cx: &mut Context<Self>) {
+        let Ok((scheme, path)) = super::host_requests::uri_parts(uri) else { return };
+        if on_disk(scheme) || scheme == "untitled" {
+            return;
+        }
+        let Some(model) = self.editors.model(scheme, &path) else { return };
+        if model.is_dirty() {
+            return;
+        }
+        let scheme = scheme.to_owned();
+        let read = self.host.call("workbench", "resolveTextContent", vec![uri.clone()]);
+        cx.spawn(async move |workbench, cx| {
+            let Ok(Ok(content)) = read.await else { return };
+            let _ = workbench.update(cx, |workbench, cx| {
+                let Some(model) = workbench.editors.model(&scheme, &path) else { return };
+                if model.is_dirty() {
+                    return;
+                }
+                let text = match content {
+                    Value::String(text) => text,
+                    Value::Array(_) => {
+                        let Ok(bytes) = serde_json::from_value::<Vec<u8>>(content) else { return };
+                        encoding::decode(&bytes, &model.document().encoding)
+                    }
+                    _ => return,
+                };
+                workbench.update_model(&scheme, &path, &text, true, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
 }
 
 /// diskFileSystemProvider.ts `toFileSystemProviderWriteError`: no permission on a file without the owner's write
