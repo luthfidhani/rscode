@@ -20,7 +20,7 @@ use objc2_foundation::{NSData, NSDictionary, NSError, NSHTTPURLResponse, NSObjec
 use objc2_web_kit::{WKContentRuleList, WKContentRuleListStore, WKScriptMessage, WKScriptMessageHandler, WKURLSchemeHandler, WKURLSchemeTask, WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-use super::{BRIDGE_SCRIPT, HTTP_LOOPBACK_ONLY_RULES, MESSAGE_HANDLER, Resources, Response, Webview};
+use super::{BRIDGE_SCRIPT, HOST_SITE, HTTP_LOOPBACK_ONLY_RULES, MESSAGE_HANDLER, Resources, Response, Webview, is_subdomain};
 
 /// The native view of a webview, which `place` shows.
 pub type View = Retained<WKWebView>;
@@ -421,6 +421,17 @@ define_class!(
     unsafe impl WKScriptMessageHandler for MessageHandler {
         #[unsafe(method(userContentController:didReceiveScriptMessage:))]
         fn did_receive(&self, _controller: &WKUserContentController, message: &WKScriptMessage) {
+            // Only the host page's main frame talks to the workbench, not a subframe or a site the top frame navigated to,
+            // as the Windows handler checks the message's source.
+            // SAFETY: WebKit passes a valid message; `frameInfo` and its `request` are retained objects it keeps alive.
+            let (main_frame, url) = unsafe {
+                let frame = message.frameInfo();
+                (frame.isMainFrame(), frame.request().URL())
+            };
+            let host = url.and_then(|url| url.host()).map(|host| host.to_string().to_ascii_lowercase()).unwrap_or_default();
+            if !main_frame || !is_subdomain(&host, HOST_SITE) {
+                return;
+            }
             // SAFETY: WebKit passes a valid message; `body` returns a retained object.
             let body = unsafe { message.body() };
             let Ok(text) = body.downcast::<NSString>() else { return };

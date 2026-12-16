@@ -655,13 +655,20 @@ impl Native {
 
         let content = UserContentManager::new();
         content.register_script_message_handler(MESSAGE_HANDLER);
-        content.connect_script_message_received(Some(MESSAGE_HANDLER), move |_, result| {
-            let Some(text) = result.js_value().map(|value| value.to_string()) else { return };
-            resources.receive(&text);
-        });
         content.add_script(&UserScript::new(BRIDGE_SCRIPT, UserContentInjectedFrames::TopFrame, UserScriptInjectionTime::Start, &[], &[]));
 
         let web = webkit2gtk::WebView::builder().web_context(&context).user_content_manager(&content).build();
+        let page = web.downgrade();
+        content.connect_script_message_received(Some(MESSAGE_HANDLER), move |_, result| {
+            // Only the host page talks to the workbench, not a site the top frame navigated to, as windows.rs checks the source.
+            // shortcut: WebKitGTK 2.x gives no sender frame, so a cross-origin subframe of the host page is not told apart; check the frame once the API has it.
+            let host = page.upgrade().and_then(|web| web.uri()).and_then(|uri| Some(url::Url::parse(&uri).ok()?.host_str()?.to_ascii_lowercase()));
+            if !host.is_some_and(|host| is_subdomain(&host, HOST_SITE)) {
+                return;
+            }
+            let Some(text) = result.js_value().map(|value| value.to_string()) else { return };
+            resources.receive(&text);
+        });
         // The page background shows until the host page paints, as the transparent iframe does upstream.
         web.set_background_color(&gdk::RGBA::new(0., 0., 0., 0.));
         // The host page's host is trusted before its first load, so the page never waits on the proxy's CONNECT for it.

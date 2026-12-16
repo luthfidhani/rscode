@@ -114,6 +114,27 @@ fn quit_backs_up_and_the_next_window_restores(cx: &mut TestAppContext) {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// textFileEditorModel.ts `resolveFromBackup`: the restored model keeps the stat of the file its backup was taken from,
+/// so saving over a file changed on disk since then (a `git pull` between quit and restart) fails instead of overwriting it.
+#[gpui::test]
+fn a_restored_backup_does_not_save_over_a_file_changed_since(cx: &mut TestAppContext) {
+    let dir = scratch();
+    let (workbench, vcx) = open(cx, &dir, "{}");
+    type_x(&workbench, vcx);
+    workbench.update_in(vcx, |workbench, window, cx| workbench.shutdown(ShutdownReason::Quit, window, cx, |_, _, _| {}));
+    vcx.run_until_parked();
+    let path = dir.join("folder/a.txt");
+    std::fs::write(&path, "pulled").unwrap();
+    let later = std::time::SystemTime::now() + Duration::from_secs(10);
+    std::fs::File::options().write(true).open(&path).unwrap().set_modified(later).unwrap();
+
+    let (restored, vcx) = open(cx, &dir, "{}");
+    restored.update_in(vcx, |workbench, window, cx| _ = workbench.execute_command("workbench.action.files.save", vec![], window, cx));
+    vcx.run_until_parked();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "pulled", "the change on disk is kept");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// backupMainService.ts `registerFolderBackup`: a folder window backs up in the folder's own backup home, listed under
 /// `folders` in workspaces.json.
 #[gpui::test]

@@ -693,6 +693,8 @@ impl Settings {
     fn write(&self, path: &Path, operation: &Operation, value: Option<&Value>, editable: Editable) -> Result<(), String> {
         let content = match std::fs::read_to_string(path) {
             Ok(content) => content,
+            // A file that exists but cannot be read (not UTF-8, no permission) is an error, never replaced by `{}`.
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(self.fs_error(editable, &error)),
             Err(_) => {
                 let initial = if operation.standalone == Some("tasks") { TASKS_DEFAULT } else { "{}" };
                 self.write_settings_file(path, initial).map_err(|error| self.fs_error(editable, &error))?;
@@ -959,6 +961,18 @@ mod tests {
         assert_eq!(fixture.settings.configuration.context_keys()[key], json!("isSet"));
         fixture.write("configurationEditing.service.testSetting", Some(json!("written")), Target::User).unwrap();
         assert_eq!(fixture.settings.configuration.context_keys()[key], json!("written"));
+    }
+
+    /// A settings.json that exists but is not UTF-8 fails the write and keeps its bytes, never replaced by `{}`.
+    #[test]
+    fn write_keeps_an_unreadable_settings_file() {
+        let mut fixture = Fixture::new("unreadable-settings", false);
+        let path = fixture.user("settings.json");
+        let latin1 = b"{ // caf\xe9\n  \"editor.fontSize\": 20\n}";
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, latin1).unwrap();
+        assert!(fixture.write("configurationEditing.service.testSetting", Some(json!("value")), Target::User).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), latin1);
     }
 
     /// rscode#498: the workbench asks for the keys several times a frame, so the map is handed out shared, and a write

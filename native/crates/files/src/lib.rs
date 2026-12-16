@@ -550,6 +550,20 @@ mod tests {
         std::fs::remove_dir_all(crate::disk::fs_path(&dir)).unwrap();
     }
 
+    /// Linux names `a.md` and `A.md` two files: a rename between them that may not overwrite fails and keeps both.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_case_only_rename_on_linux_does_not_overwrite() {
+        let dir = scratch("case-rename");
+        let fs = &mut Disk;
+        write_file(fs, &dir.join("Notes.md"), b"upper").unwrap();
+        write_file(fs, &dir.join("notes.md"), b"lower").unwrap();
+        assert!(move_or_copy(fs, &dir.join("Notes.md"), &dir.join("notes.md"), Mode::Move, false).is_err());
+        assert_eq!(read_file(fs, &dir.join("notes.md")).unwrap(), b"lower");
+        assert_eq!(read_file(fs, &dir.join("Notes.md")).unwrap(), b"upper");
+        std::fs::remove_dir_all(crate::disk::fs_path(&dir)).unwrap();
+    }
+
     #[test]
     fn errors_carry_the_code_the_host_maps() {
         let dir = scratch("errors");
