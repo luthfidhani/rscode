@@ -310,7 +310,9 @@ impl Workbench {
         let opacity = if settings.slider_always { 1. } else { self.minimap.slider.opacity(now, SLIDER_TRANSITION) };
         let minimap_opacity = if settings.autohide == Autohide::None { 1. } else { self.minimap.autohide.opacity(now, AUTOHIDE_TRANSITION) };
         // `.minimap-autohide-scroll` takes pointer events only while `active`.
-        let takes_pointer = settings.autohide != Autohide::Scroll || self.minimap.active.is_some();
+        // editorDropTarget.ts: while a tab or a file is dragged, the group's drop overlay lies over the whole editor,
+        // minimap included, so a drop over the minimap still splits the group.
+        let takes_pointer = (settings.autohide != Autohide::Scroll || self.minimap.active.is_some()) && !cx.has_active_drag();
         let dragging = self.minimap.drag.is_some();
         let slider_color = |key: &str| self.color(key);
         let (slider, slider_hover, slider_active) = (slider_color("minimapSlider.background"), slider_color("minimapSlider.hoverBackground"), slider_color("minimapSlider.activeBackground"));

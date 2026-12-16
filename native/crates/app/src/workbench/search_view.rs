@@ -447,8 +447,9 @@ impl Workbench {
             div()
                 .mt(px(6.))
                 .flex()
-                .child(div().w(px(198.)).child(self.search_input_box(InputId::Search(SearchField::Replace), &crate::nls::localize_key(Some("vs/workbench/contrib/search/browser/searchWidget#search.replace.placeHolder"), "Replace"), 26., div().child(preserve_case), window, cx)))
-                .child(div().ml(px(4.)).pt(px(1.5)).child(replace_all))
+                // searchWidget.ts `setWidth`: the replace input is the search input's width less 28px, the replace action's.
+                .child(div().flex_1().min_w_0().child(self.search_input_box(InputId::Search(SearchField::Replace), &crate::nls::localize_key(Some("vs/workbench/contrib/search/browser/searchWidget#search.replace.placeHolder"), "Replace"), 26., div().child(preserve_case), window, cx)))
+                .child(div().flex_none().w(px(28.)).pl(px(4.)).pt(px(1.5)).child(replace_all))
         });
         let widget = div().relative().pl(px(18.)).child(toggle_replace).child(query).children(replace);
         let more = div()

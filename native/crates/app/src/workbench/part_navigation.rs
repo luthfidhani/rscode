@@ -31,6 +31,14 @@ impl Workbench {
             workbench.focus_next_or_previous_part(false, window, cx);
             Outcome::done()
         });
+        // sidebarActions.ts `FocusSideBarAction`: a hidden side bar shows first, then its active view container takes focus.
+        self.commands.register("workbench.action.focusSideBar", |workbench, _, window, cx| {
+            if !workbench.is_part_visible(Part::SideBar) {
+                workbench.set_part_hidden(Part::SideBar, false, cx);
+            }
+            workbench.focus_part(FocusPart::SideBar, window, cx);
+            Outcome::done()
+        });
     }
 
     fn focus_next_or_previous_part(&mut self, next: bool, window: &mut Window, cx: &mut Context<Self>) {

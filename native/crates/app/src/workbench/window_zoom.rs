@@ -184,4 +184,34 @@ mod tests {
         run(&workbench, "workbench.action.zoomReset", cx);
         assert_eq!(zoom(cx, &workbench), (0., 1.), "Reset Zoom returns the window to the window.zoomLevel setting");
     }
+
+    /// Platform input reaches a window through the callback GPUI's `reentrant_window` registers, which replaces the
+    /// one `Window::new` registers: a zoomed window must still get pointer positions in its own pixels.
+    #[gpui::test]
+    fn a_zoomed_window_gets_pointer_positions_in_its_own_pixels(cx: &mut TestAppContext) {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        use gpui::{InteractiveElement as _, IntoElement, MouseButton, Point, Pixels, Render, Styled as _, div, point, px};
+
+        struct Clicks(Rc<Cell<Option<Point<Pixels>>>>);
+        impl Render for Clicks {
+            fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let clicked = self.0.clone();
+                div().size_full().on_mouse_down(MouseButton::Left, move |event, _, _| clicked.set(Some(event.position)))
+            }
+        }
+
+        let clicked = Rc::new(Cell::new(None));
+        let (_, cx) = cx.add_window_view({
+            let clicked = clicked.clone();
+            |_, _| Clicks(clicked)
+        });
+        cx.update(|window, _| window.set_zoom_factor(2.0));
+        cx.run_until_parked();
+
+        cx.simulate_mouse_down(point(px(100.), px(60.)), MouseButton::Left, Default::default());
+
+        assert_eq!(clicked.get(), Some(point(px(50.), px(30.))), "the platform's position, divided by the zoom factor");
+    }
 }

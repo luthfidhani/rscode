@@ -193,7 +193,7 @@ impl ReentrantWindowCallbacks {
         }
         let event = event.expect("event is only taken when deferred");
         this.update_window("dispatching input", |window, cx| {
-            window.dispatch_event(event, cx)
+            window.dispatch_platform_input(event, cx)
         })
         .unwrap_or_default()
     }
@@ -252,7 +252,7 @@ impl ReentrantWindowCallbacks {
             } else if let Some(event) = pending.input.pop_front() {
                 drop(pending);
                 self.update_window("dispatching input", |window, cx| {
-                    window.dispatch_event(event, cx);
+                    window.dispatch_platform_input(event, cx);
                 });
             } else {
                 return;

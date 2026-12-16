@@ -226,7 +226,8 @@ impl Workbench {
             .h(px(height + if border.is_some() { 1. } else { 0. }))
             .overflow_hidden()
             .track_focus(&self.sticky_scroll.focus)
-            .block_mouse_except_scroll()
+            // editorDropTarget.ts: a dragged tab or file drops on the group's overlay above the sticky lines too.
+            .when(!cx.has_active_drag(), |widget| widget.block_mouse_except_scroll())
             // stickyScroll.css: `box-shadow: var(--vscode-editorStickyScroll-shadow) 0 4px 2px -2px`; CSS blur 2px is sigma 1px.
             .when_some(shadow, |widget, shadow| {
                 widget.shadow(vec![BoxShadow { color: shadow.into(), offset: point(px(0.), px(4.)), blur_radius: px(1.), spread_radius: px(-2.), inset: false }])

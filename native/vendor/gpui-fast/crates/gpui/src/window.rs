@@ -2653,13 +2653,7 @@ impl Window {
             let mut cx = cx.to_async();
             Box::new(move |event| {
                 handle
-                    .update(&mut cx, |_, window, cx| {
-                        // The platform reports positions in the display's logical pixels; the window lays out
-                        // and hit-tests in its own pixels, shrunk by the UI zoom factor. Events the app builds
-                        // itself already use the window's pixels, so only platform input is converted here.
-                        let event = event.scale_positions(1.0 / window.zoom_factor);
-                        window.dispatch_event(event, cx)
-                    })
+                    .update(&mut cx, |_, window, cx| window.dispatch_platform_input(event, cx))
                     .with_context(|| {
                         format!("dispatching input for window {:?}", handle.window_id())
                     })
@@ -6845,6 +6839,16 @@ impl Window {
                 .unwrap_or(CursorStyle::Arrow);
             cx.platform.set_cursor_style(style);
         }
+    }
+
+    /// Dispatches input from the platform. The platform reports positions in the display's logical
+    /// pixels; the window lays out and hit-tests in its own pixels, shrunk by the UI zoom factor.
+    /// Events the app builds itself already use the window's pixels and go to `dispatch_event`.
+    /// Every `on_input` callback goes through here, `reentrant_window`'s included, as it replaces
+    /// the one `new` registers.
+    pub(crate) fn dispatch_platform_input(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
+        let event = event.scale_positions(1.0 / self.zoom_factor);
+        self.dispatch_event(event, cx)
     }
 
     /// Dispatch a given keystroke as though the user had typed it.
