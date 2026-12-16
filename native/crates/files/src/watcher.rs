@@ -94,12 +94,18 @@ impl Watch {
         self.missing = started == Started::Suspended { missing: true };
     }
 
-    /// The event path as seen below `root`, or `None` when the watch does not cover it.
-    fn covers(&self, path: &Path) -> Option<PathBuf> {
+    /// The event path below `root`, or `None` when the watch does not cover it.
+    fn relative(&self, path: &Path) -> Option<PathBuf> {
         let relative = path.strip_prefix(&self.real_root).or_else(|_| path.strip_prefix(&self.root)).ok()?;
         if !self.recursive && relative.components().count() > 1 {
             return None;
         }
+        Some(relative.to_path_buf())
+    }
+
+    /// The event path as seen below `root`, or `None` when the watch does not cover it.
+    fn covers(&self, path: &Path) -> Option<PathBuf> {
+        let relative = self.relative(path)?;
         let relative_path = relative.to_string_lossy();
         if !relative_path.is_empty() && self.excludes.iter().any(|exclude| exclude.is_match(&relative_path)) {
             return None;
@@ -107,6 +113,29 @@ impl Watch {
         // nodejsWatcherLib.ts `requestResource`: the watched path itself as requested; `join("")` appends a separator.
         Some(if relative_path.is_empty() { self.root.clone() } else { self.root.join(relative) })
     }
+
+    /// As `covers`, for a folder: an exclude of what is inside it keeps it out too (`**/build/**` and `build/`), as
+    /// parcel's ignore prunes the folder itself.
+    fn covers_folder(&self, path: &Path) -> Option<PathBuf> {
+        let relative = self.relative(path)?;
+        if is_excluded_folder(&self.excludes, &relative.to_string_lossy()) {
+            return None;
+        }
+        Some(if relative.as_os_str().is_empty() { self.root.clone() } else { self.root.join(relative) })
+    }
+}
+
+/// Whether `excludes` keep a folder out: the pattern matches its path or what is inside it (`**/build/**` matches
+/// `build/`), as parcel's ignore prunes a folder it matches.
+fn is_excluded_folder(excludes: &[Glob], relative: &str) -> bool {
+    !relative.is_empty() && excludes.iter().any(|exclude| exclude.is_match(relative) || exclude.is_match(&format!("{relative}/")))
+}
+
+/// Whether a watch walks the tree itself, one folder at a time: Linux keeps one inotify watch per folder, so notify's
+/// recursive walk would spend one on every folder the excludes match (issue 301). Elsewhere a recursive watch is one
+/// stream per root (FSEvents, ReadDirectoryChangesW), and an excluded folder costs nothing.
+fn one_folder_at_a_time(recursive: bool, excludes: &[Glob]) -> bool {
+    recursive && !excludes.is_empty() && cfg!(target_os = "linux")
 }
 
 /// notify's watcher; `notify::NullWatcher` while a restart has released the failed one and not made the next.
@@ -244,7 +273,7 @@ impl Watcher {
     /// fails is kept, suspended, and its error goes to `on_error` (fileService.ts `watch` does not fail either).
     pub fn watch(&mut self, id: u64, path: &Path, recursive: bool, excludes: &[String]) -> notify::Result<()> {
         // parseWatcherPatterns: relative to the watched path, ignoring case as macOS does.
-        let excludes = excludes.iter().map(|pattern| glob::parse(pattern, glob::Options { ignore_case: true, ..glob::Options::default() })).collect();
+        let excludes: Vec<Glob> = excludes.iter().map(|pattern| glob::parse(pattern, glob::Options { ignore_case: true, ..glob::Options::default() })).collect();
         let real_root = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         // nodejsWatcherLib.ts `doWatchWithExistingWatcher`: notify restarts its one FSEvents stream, resolving every
         // path again, on each watch, so a language server watching thousands of files kept a core busy (issue 116).
@@ -253,7 +282,7 @@ impl Watcher {
         if recursive {
             self.recursive_roots.lock().unwrap().insert(id, (path.to_path_buf(), real_root.clone()));
         }
-        let started = start(&mut self.fs_events.lock().unwrap(), &watches, path, &real_root, recursive, &self.errors);
+        let started = start(&mut self.fs_events.lock().unwrap(), &watches, path, &real_root, recursive, &excludes, &self.errors);
         let mut watch = Watch { root: path.to_path_buf(), real_root, recursive, excludes, registered: false, suspended: false, missing: false };
         watch.set(started);
         watches.insert(id, watch);
@@ -279,14 +308,14 @@ impl Watcher {
             return;
         }
         let mut fs_events = self.fs_events.lock().unwrap();
-        let _ = fs_events.unwatch(&watch.root);
+        unwatch_folders(&mut fs_events, &watches, &watch.root, &watch.excludes, watch.recursive);
         // The watches below this one's path get their own place in the stream.
         let mut uncovered: Vec<u64> = watches.iter().filter(|(_, other)| !other.registered && !other.suspended).map(|(id, _)| *id).collect();
         uncovered.sort_by_key(|id| watches[id].real_root.as_os_str().len());
         let mut suspended = false;
         for id in uncovered {
             let other = &watches[&id];
-            let started = start(&mut fs_events, &watches, &other.root.clone(), &other.real_root.clone(), other.recursive, &self.errors);
+            let started = start(&mut fs_events, &watches, &other.root.clone(), &other.real_root.clone(), other.recursive, &other.excludes, &self.errors);
             // One whose path is gone meanwhile is suspended, as parcelWatcher.ts `removeDuplicateRequests` and
             // nodejsWatcherLib.ts `watch` suspend a request they cannot stat.
             watches.get_mut(&id).expect("listed above").set(started);
@@ -394,9 +423,9 @@ fn resume_appeared(polled: &Polled) -> bool {
 /// Starts a watch again with its path resolved again: baseWatcher.ts `resumeWatchRequest`, and watcher.ts `restart`.
 fn restart_watch(fs_events: &mut Backend, watches: &mut HashMap<u64, Watch>, id: u64, errors: &Errors, recursive_roots: &RecursiveRoots) -> Started {
     let watch = &watches[&id];
-    let (root, recursive) = (watch.root.clone(), watch.recursive);
+    let (root, recursive, excludes) = (watch.root.clone(), watch.recursive, watch.excludes.clone());
     let real_root = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
-    let started = start(fs_events, watches, &root, &real_root, recursive, errors);
+    let started = start(fs_events, watches, &root, &real_root, recursive, &excludes, errors);
     if recursive {
         recursive_roots.lock().unwrap().insert(id, (root, real_root.clone()));
     }
@@ -449,7 +478,7 @@ impl Started {
 
 /// A request as parcelWatcher.ts and nodejsWatcherLib.ts start it; one that fails is suspended (baseWatcher.ts
 /// `onDidWatchFail`).
-fn start(fs_events: &mut Backend, watches: &HashMap<u64, Watch>, root: &Path, real_root: &Path, recursive: bool, errors: &Errors) -> Started {
+fn start(fs_events: &mut Backend, watches: &HashMap<u64, Watch>, root: &Path, real_root: &Path, recursive: bool, excludes: &[Glob], errors: &Errors) -> Started {
     let metadata = match std::fs::metadata(root) {
         Ok(metadata) => metadata,
         Err(error) => {
@@ -477,11 +506,123 @@ fn start(fs_events: &mut Backend, watches: &HashMap<u64, Watch>, root: &Path, re
     if recursive && !metadata.is_dir() {
         return Started::Suspended { missing: false };
     }
+    if one_folder_at_a_time(recursive, excludes) {
+        return start_filtered(fs_events, watches, root, excludes, errors);
+    }
     match register(fs_events, root, recursive, errors) {
         Ok(()) => Started::Registered,
         Err(error) => {
             eprintln!("[File Watcher] {}: {error}", root.display());
             Started::Suspended { missing: false }
+        }
+    }
+}
+
+/// parcelWatcher.ts's inotify backend: the root is watched flat, then every folder below it that the excludes keep, so
+/// an excluded folder and its tree take no watch (issue 301).
+fn start_filtered(fs_events: &mut Backend, watches: &HashMap<u64, Watch>, root: &Path, excludes: &[Glob], errors: &Errors) -> Started {
+    let Err(error) = fs_events.watch(root, RecursiveMode::NonRecursive) else {
+        watch_folders(fs_events, watches, root, root, excludes, errors);
+        return Started::Registered;
+    };
+    let error = failed_watch(error, root, true);
+    report(errors, &error);
+    Started::Suspended { missing: false }
+}
+
+/// Watches the folders below `from` (not `from` itself) that `excludes`, relative to `root`, keep, one non-recursive
+/// watch each. A watch limit stops the walk, as notify's walk does (`WalkFailure::Abort`); another folder's failure is
+/// reported and the walk goes on.
+fn watch_folders(fs_events: &mut Backend, watches: &HashMap<u64, Watch>, from: &Path, root: &Path, excludes: &[Glob], errors: &Errors) {
+    let mut pending = vec![from.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(error) => {
+                let error = failed_watch(notify::Error::io(error).add_path(dir.clone()), &dir, true);
+                report(errors, &error);
+                continue;
+            }
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(file_type) = entry.file_type() else { continue };
+            if !file_type.is_dir() {
+                continue;
+            }
+            let Ok(relative) = path.strip_prefix(root) else { continue };
+            if is_excluded_folder(excludes, &relative.to_string_lossy()) {
+                continue;
+            }
+            // Another watch's own root keeps its watch.
+            if watches.values().any(|watch| watch.registered && watch.root == path) {
+                continue;
+            }
+            match fs_events.watch(&path, RecursiveMode::NonRecursive) {
+                Ok(()) => pending.push(path),
+                Err(error) => {
+                    let error = failed_watch(error, &path, true);
+                    report(errors, &error);
+                    if is_watch_limit(&error) {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Watches a folder created below a filtered recursive watch, and the folders below it that its excludes keep:
+/// notify adds nothing to a flat watch's new folder (issue 301).
+fn watch_created_folder(fs_events: &mut Backend, watches: &HashMap<u64, Watch>, path: &Path, errors: &Errors) {
+    if !path.is_dir() {
+        return;
+    }
+    let Some((root, excludes)) = watches
+        .values()
+        .filter(|watch| watch.registered && one_folder_at_a_time(watch.recursive, &watch.excludes) && watch.covers_folder(path).is_some())
+        .max_by_key(|watch| watch.root.as_os_str().len())
+        .map(|watch| (watch.root.clone(), watch.excludes.clone()))
+    else {
+        return;
+    };
+    if watches.values().any(|watch| watch.registered && watch.root == path) {
+        return;
+    }
+    match fs_events.watch(path, RecursiveMode::NonRecursive) {
+        Ok(()) => watch_folders(fs_events, watches, path, &root, &excludes, errors),
+        Err(error) => {
+            let error = failed_watch(error, path, true);
+            report(errors, &error);
+        }
+    }
+}
+
+/// Removes a watch's registrations: its root, and for a filtered recursive watch every folder below it that the
+/// excludes keep (issue 301), skipping another watch's roots.
+fn unwatch_folders(fs_events: &mut Backend, watches: &HashMap<u64, Watch>, root: &Path, excludes: &[Glob], recursive: bool) {
+    let _ = fs_events.unwatch(root);
+    if !one_folder_at_a_time(recursive, excludes) {
+        return;
+    }
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(file_type) = entry.file_type() else { continue };
+            if !file_type.is_dir() {
+                continue;
+            }
+            let Ok(relative) = path.strip_prefix(root) else { continue };
+            if is_excluded_folder(excludes, &relative.to_string_lossy()) {
+                continue;
+            }
+            if watches.values().any(|watch| watch.registered && watch.root == path) {
+                continue;
+            }
+            let _ = fs_events.unwatch(&path);
+            pending.push(path);
         }
     }
 }
@@ -732,6 +873,7 @@ fn deliver_batches(receiver: &Receiver<Change>, watches: &Mutex<HashMap<u64, Wat
         }
         let mut covered = Vec::new();
         let mut deleted_roots: Vec<PathBuf> = Vec::new();
+        let mut created_folders = Vec::new();
         {
             let mut watches = watches.lock().unwrap();
             for mut change in batch {
@@ -742,8 +884,24 @@ fn deliver_batches(receiver: &Receiver<Change>, watches: &Mutex<HashMap<u64, Wat
                 if deleted_roots.contains(&change.path) {
                     change.kind = ChangeType::Deleted;
                 }
+                // A filtered recursive watch adds nothing to a new folder by itself: its watches are flat (issue 301).
+                if change.kind == ChangeType::Added
+                    && watches.values().any(|watch| watch.registered && one_folder_at_a_time(watch.recursive, &watch.excludes) && watch.covers_folder(&change.path).is_some())
+                    && change.path.is_dir()
+                {
+                    created_folders.push(change.path.clone());
+                }
                 if let Some(path) = watches.values().find_map(|watch| watch.covers(&change.path)) {
                     covered.push(Change { path, kind: change.kind });
+                }
+            }
+            if !created_folders.is_empty()
+                && let Some(fs_events) = polled.fs_events.upgrade()
+                && let Some(errors) = polled.errors.upgrade()
+            {
+                let mut fs_events = fs_events.lock().unwrap();
+                for path in created_folders {
+                    watch_created_folder(&mut fs_events, &watches, &path, &errors);
                 }
             }
         }
@@ -1390,6 +1548,34 @@ mod tests {
         // FSEvents may still report the folders made just before the watch; only `.git/objects/**` is excluded.
         assert!(!seen.iter().any(|change| change.path.starts_with(dir.join(".git/objects"))), "{seen:?}");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// parcelWatcher.ts's inotify backend takes no watch of a folder its ignore option excludes (issue 301): with the
+    /// user's watch limit nearly spent, the excluded folders do not reach it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn excluded_folders_take_no_watch() {
+        in_a_user_namespace("excluded_folders_take_no_watch_in_a_user_namespace");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "run by excluded_folders_take_no_watch inside a user namespace"]
+    fn excluded_folders_take_no_watch_in_a_user_namespace() {
+        assert!(std::env::var_os(UNSHARED).is_some(), "run only by the test above: it would lower the limit of this user namespace");
+        let dir = std::env::temp_dir().join(format!("files-watch-excluded-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for id in 0..20 {
+            std::fs::create_dir_all(dir.join(format!("build/{id}/deep"))).unwrap();
+        }
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let mut watcher = Watcher::new(|_| {}).unwrap();
+        std::fs::write("/proc/sys/user/max_inotify_watches", "10").unwrap();
+        watcher.watch(1, &dir, true, &["**/build/**".to_string()]).unwrap();
+        let registered = watcher.watches.lock().unwrap()[&1].registered;
+        drop(watcher);
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(registered, "the root and src fit in the limit; the excluded build folders took no watch");
     }
 
     // tsserver watches each file it reads: 2000 watches below a workspace folder took seconds of a core.
