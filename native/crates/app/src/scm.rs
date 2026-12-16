@@ -63,6 +63,15 @@ pub struct Group {
     pub hide_when_empty: bool,
     pub context_value: Option<String>,
     pub resources: Vec<Resource>,
+    /// Names the current `resources`: it is new for each group and after each change to them, and never repeats, so a
+    /// view can reuse what it derived from the resources while it stays the same.
+    pub revision: u64,
+}
+
+/// A `Group::revision` no other group or state of one has had.
+fn next_revision() -> u64 {
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    LAST.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
 }
 
 /// `SCMRawResource`.
@@ -190,6 +199,7 @@ impl Scm {
                         hide_when_empty: group[3]["hideWhenEmpty"] == true,
                         context_value: group[3]["contextValue"].as_str().map(str::to_string),
                         resources: Vec::new(),
+                        revision: next_revision(),
                     });
                 }
                 splice_resource_states(provider, &args[2]);
@@ -273,6 +283,7 @@ fn splice_resource_states(provider: &mut Provider, splices: &Value) {
             let resources = splice[2].as_array().into_iter().flatten().map(resource);
             group.resources.splice(start..start + delete, resources);
         }
+        group.revision = next_revision();
     }
 }
 

@@ -149,6 +149,8 @@ pub struct ScmView {
     revealed_editor: Option<(String, std::path::PathBuf)>,
     revealed_repositories: Vec<u64>,
     reveal_selected: std::cell::Cell<bool>,
+    /// The rows of each group, built when its resources or the view mode change rather than in every frame.
+    pub(super) row_cache: std::cell::RefCell<super::scm_tree::RowCache>,
 }
 
 impl ScmView {
@@ -181,6 +183,7 @@ impl ScmView {
             revealed_editor: None,
             revealed_repositories: Vec::new(),
             reveal_selected: std::cell::Cell::new(false),
+            row_cache: Default::default(),
         }
     }
 }
@@ -882,6 +885,7 @@ impl Workbench {
                     }
                     self.push_scm_repository_children(&mut rows, provider, providers.len(), usize::from(show_repositories), window, cx);
                 }
+                self.scm.row_cache.borrow_mut().retain(|provider, group| providers.iter().any(|shown| shown.handle == provider && shown.groups.iter().any(|candidate| candidate.handle == group)));
                 let rows = rows.rows;
                 let depths = rows.iter().map(|row| row.depth).collect();
                 let active: Vec<usize> = rows.iter().enumerate().filter(|(_, row)| row.selected).map(|(index, _)| index).collect();
@@ -942,23 +946,24 @@ impl Workbench {
             let root = super::host_requests::uri_parts(&provider.root_uri).map(|(_, path)| path).unwrap_or_default();
             let collapsed = |folder: &std::path::Path| self.scm.collapsed_folders.contains(&(provider.handle, group.handle, folder.to_path_buf()));
             let tree = self.scm_tree_mode();
-            for row in self.scm_rows(&root, &group.resources, &collapsed) {
+            let group_rows = self.scm_rows(provider.handle, group, &root);
+            for row in super::scm_tree::visible_rows(&group_rows, &collapsed) {
                 match row {
-                    TreeRow::Folder { depth, .. } if !rows.next_row_in_view() => rows.push_out_of_view(2 + level + depth, false),
+                    TreeRow::Folder { depth, .. } if !rows.next_row_in_view() => rows.push_out_of_view(2 + level + *depth, false),
                     TreeRow::Folder { path, label, depth } => {
                         let context = rows.context(provider, Some(group), None);
-                        rows.push(2 + level + depth, false, ROW_HEIGHT, self.scm_folder_row(provider, group, path, label, depth + level, context, cx).into_any_element());
+                        rows.push(2 + level + depth, false, ROW_HEIGHT, self.scm_folder_row(provider, group, path.clone(), label.clone(), *depth + level, context, cx).into_any_element());
                     }
                     TreeRow::Resource { index, depth } => {
-                        let resource = &group.resources[index];
+                        let resource = &group.resources[*index];
                         let selected = self.scm.selected == Some((provider.handle, group.handle, Some(resource.handle)));
-                        let row_depth = 2 + level + if tree { depth } else { 0 };
+                        let row_depth = 2 + level + if tree { *depth } else { 0 };
                         if !rows.next_row_in_view() {
                             rows.push_out_of_view(row_depth, selected);
                             continue;
                         }
                         let context = rows.context(provider, Some(group), Some(resource));
-                        rows.push(row_depth, selected, ROW_HEIGHT, self.scm_resource_row(provider, group, resource, tree.then_some(depth), level, context, cx).into_any_element());
+                        rows.push(row_depth, selected, ROW_HEIGHT, self.scm_resource_row(provider, group, resource, tree.then_some(*depth), level, context, cx).into_any_element());
                     }
                 }
             }
