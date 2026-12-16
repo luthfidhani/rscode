@@ -459,7 +459,7 @@ fn running_extensions_reload_the_current_theme_with_contributed_colors(cx: &mut 
         assert_eq!(workbench.theme.settings_id, "Dark Modern");
         assert_eq!(workbench.theme.color("gitlens.trailingLineForegroundColor"), None);
 
-        let contributed = crate::extensions::ScannedExtension {
+        let contributed = exthost::scan::ScannedExtension {
             id: "eamodio.gitlens".into(),
             location: dir.join("gitlens"),
             description: json!({

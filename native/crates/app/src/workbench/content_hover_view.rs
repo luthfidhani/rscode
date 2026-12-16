@@ -98,8 +98,7 @@ impl Workbench {
         let max_width = (editor_bounds.size.width * 0.66).max(750.).max(last_size.0).min(page_max_width);
         let space = if above { space_above } else { space_below };
         let max_height = (editor_bounds.size.height / 4.).max(250.).max(last_size.1).min(space);
-        let (top, placed_height) = hover_top_and_height(anchor_top, font.line_height, size.height, max_height, user_size.is_some(), above);
-        size.height = placed_height;
+        let (top, _) = hover_top_and_height(anchor_top, font.line_height, size.height, max_height, user_size.is_some(), above);
         let limits = ResizeLimits {
             min: (self.content_hover.natural_width.get().map_or(MIN_WIDTH, |width| (width + 2.).min(MIN_WIDTH)), font.line_height + 8.),
             max: (max_width, max_height + 2.),
