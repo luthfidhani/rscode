@@ -96,6 +96,12 @@ pub const DEFAULT_ADDITIONAL_WINDOW_SIZE: Size<Pixels> = Size {
     height: Pixels(750.),
 };
 
+/// The window viewport for a UI zoom factor: the platform's logical content size divided by it,
+/// so a zoomed UI reflows into fewer logical pixels.
+fn zoomed_size(size: Size<Pixels>, zoom_factor: f32) -> Size<Pixels> {
+    size.map(|pixels| pixels * (1.0 / zoom_factor))
+}
+
 /// Represents the two different phases when dispatching events.
 #[derive(Default, Copy, Clone, Debug, Eq, PartialEq)]
 pub enum DispatchPhase {
@@ -281,6 +287,18 @@ impl WindowInvalidator {
 
     pub(crate) fn replace_views(&self, views: FxHashSet<EntityId>) {
         self.inner.borrow_mut().dirty_views = views;
+    }
+
+    /// Notes that `view` begins to render in the frame being drawn: a
+    /// notification it got earlier in this frame (from a view around it
+    /// writing into it as that one rendered) is drawn by this render, so it
+    /// no longer asks for the next frame. One it gets while or after it
+    /// renders (a size measured in prepaint) still does.
+    pub(crate) fn note_view_rendering(&self, view: EntityId) {
+        let mut inner = self.inner.borrow_mut();
+        if inner.draw_phase != DrawPhase::None {
+            inner.dirty_views.remove(&view);
+        }
     }
 
     pub(crate) fn not_drawing(&self) -> bool {
@@ -1624,6 +1642,10 @@ pub struct Window {
     modifiers: Modifiers,
     capslock: Capslock,
     scale_factor: f32,
+    /// The UI zoom factor. `scale_factor` carries the display scale times this factor, and
+    /// `viewport_size` is the platform content size divided by it, so the whole UI scales and
+    /// reflows like a zoomed web page.
+    zoom_factor: f32,
     pub(crate) bounds_observers: SingleSubscriberSet<AnyObserver>,
     appearance: WindowAppearance,
     pub(crate) appearance_observers: SingleSubscriberSet<AnyObserver>,
@@ -2643,7 +2665,7 @@ impl Window {
             let mut cx = cx.to_async();
             Box::new(move |event| {
                 handle
-                    .update(&mut cx, |_, window, cx| window.dispatch_event(event, cx))
+                    .update(&mut cx, |_, window, cx| window.dispatch_platform_input(event, cx))
                     .with_context(|| {
                         format!("dispatching input for window {:?}", handle.window_id())
                     })
@@ -2841,6 +2863,7 @@ impl Window {
             modifiers,
             capslock,
             scale_factor,
+            zoom_factor: 1.0,
             bounds_observers: SingleSubscriberSet::new(),
             appearance,
             appearance_observers: SingleSubscriberSet::new(),
@@ -3540,16 +3563,16 @@ impl Window {
     /// the platform window, then notifies observers. Normally called automatically
     /// by the platform's resize callback, but exposed publicly for test infrastructure.
     pub fn bounds_changed(&mut self, cx: &mut App) {
-        let scale_factor = self.platform_window.scale_factor();
+        let scale_factor = self.platform_window.scale_factor() * self.zoom_factor;
         if self.scale_factor != scale_factor {
             self.scale_factor = scale_factor;
             if let Some(layout_engine) = self.layout_engine.as_mut() {
                 layout_engine.clear_layout_cache();
             }
         }
-        self.viewport_size = self.platform_window.content_size();
+        self.viewport_size = zoomed_size(self.platform_window.content_size(), self.zoom_factor);
         cx.sync_window_update_display(self);
-        self.mouse_position = self.platform_window.mouse_position();
+        self.mouse_position = self.platform_window.mouse_position() * (1.0 / self.zoom_factor);
 
         self.refresh();
 
@@ -3667,7 +3690,9 @@ impl Window {
 
     /// Set the content size of the window.
     pub fn resize(&mut self, size: Size<Pixels>) {
-        self.platform_window.resize(size);
+        // The caller sizes the content in the window's own logical pixels, which a zoom factor
+        // shrinks relative to the platform's.
+        self.platform_window.resize(size.map(|pixels| pixels * self.zoom_factor));
     }
 
     /// Returns whether or not the window is currently fullscreen
@@ -3902,11 +3927,36 @@ impl Window {
         self.platform_window.show_character_palette();
     }
 
-    /// The scale factor of the display associated with the window. For example, it could
-    /// return 2.0 for a "retina" display, indicating that each logical pixel should actually
-    /// be rendered as two pixels on screen.
+    /// The scale factor of the display associated with the window, times the UI zoom factor.
+    /// For example, it could return 2.0 for a "retina" display, indicating that each logical
+    /// pixel should actually be rendered as two pixels on screen.
     pub fn scale_factor(&self) -> f32 {
         self.scale_factor
+    }
+
+    /// The window's UI zoom factor, `1.0` at the display's own scale. Every logical pixel is
+    /// painted this much larger, and the viewport shrinks by the same factor so the UI reflows,
+    /// as a zoomed web page does.
+    pub fn zoom_factor(&self) -> f32 {
+        self.zoom_factor
+    }
+
+    /// Sets the UI zoom factor, which scales the whole window like a zoomed web page: the display
+    /// scale is multiplied by it and the viewport divided by it. `1.0` restores the display's
+    /// own scale.
+    pub fn set_zoom_factor(&mut self, zoom_factor: f32) {
+        let zoom_factor = zoom_factor.max(f32::EPSILON);
+        if self.zoom_factor == zoom_factor {
+            return;
+        }
+        self.zoom_factor = zoom_factor;
+        self.scale_factor = self.platform_window.scale_factor() * zoom_factor;
+        self.viewport_size = zoomed_size(self.platform_window.content_size(), zoom_factor);
+        self.mouse_position = self.platform_window.mouse_position() * (1.0 / zoom_factor);
+        if let Some(layout_engine) = self.layout_engine.as_mut() {
+            layout_engine.clear_layout_cache();
+        }
+        self.refresh();
     }
 
     /// Overrides the display scale factor for tests.
@@ -4479,7 +4529,9 @@ impl Window {
         self.invalidator.set_phase(DrawPhase::None);
         // RSCode: a view notified while this frame drew (a size measured in prepaint) waits in `dirty_views`, which
         // only the next frame reads; without one it stays stale until an unrelated event draws. A requested animation
-        // frame draws them already, and tests, which deliver none, would otherwise draw an animation forever.
+        // frame draws them already, and tests, which deliver none, would otherwise draw an animation forever. A view
+        // notified before it rendered in this frame left `dirty_views` as it rendered (`note_view_rendering`): a host
+        // that notifies a view in it on every render would otherwise draw the window again forever.
         if !self.invalidator.inner.borrow().dirty_views.is_empty() && self.next_frame_callbacks.borrow().is_empty() {
             self.invalidator.set_dirty(true);
         }
@@ -6803,6 +6855,16 @@ impl Window {
         }
     }
 
+    /// Dispatches input from the platform. The platform reports positions in the display's logical
+    /// pixels; the window lays out and hit-tests in its own pixels, shrunk by the UI zoom factor.
+    /// Events the app builds itself already use the window's pixels and go to `dispatch_event`.
+    /// Every `on_input` callback goes through here, `reentrant_window`'s included, as it replaces
+    /// the one `new` registers.
+    pub(crate) fn dispatch_platform_input(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
+        let event = event.scale_positions(1.0 / self.zoom_factor);
+        self.dispatch_event(event, cx)
+    }
+
     /// Dispatch a given keystroke as though the user had typed it.
     /// You can create a keystroke with Keystroke::parse("").
     pub fn dispatch_keystroke(&mut self, keystroke: Keystroke, cx: &mut App) -> bool {
@@ -7983,6 +8045,7 @@ impl Window {
         self.on_next_frame(|window, cx| {
             if let Some(mut input_handler) = window.platform_window.take_input_handler() {
                 if let Some(bounds) = input_handler.selected_bounds(window, cx) {
+                    let bounds = bounds.map(|pixels| pixels * window.zoom_factor);
                     window.platform_window.update_ime_position(bounds);
                 }
                 window.platform_window.set_input_handler(input_handler);
@@ -10357,6 +10420,43 @@ mod tests {
                 (scale_factor, expected_bounds, resized_size)
             );
         }
+    }
+
+    #[gpui::test]
+    fn test_zoom_factor_scales_the_viewport_and_paint(cx: &mut TestAppContext) {
+        struct ZoomView;
+        impl Render for ZoomView {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().debug_selector(|| "root".into()).size_full()
+            }
+        }
+
+        let window = cx.add_window(|_, _| ZoomView);
+        let handle: AnyWindowHandle = window.into();
+        let read = |cx: &mut TestAppContext| {
+            cx.update_window(handle, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                (
+                    window.scale_factor(),
+                    window.zoom_factor(),
+                    window.viewport_size(),
+                    window.rendered_frame.debug_bounds.get("root").copied(),
+                )
+            })
+            .unwrap()
+        };
+
+        let (scale, zoom, viewport, root) = read(cx);
+        assert_eq!(zoom, 1.0);
+        assert_eq!(root.expect("the root is drawn").size, viewport);
+
+        cx.update_window(handle, |_, window, _| window.set_zoom_factor(2.0)).unwrap();
+
+        let (zoomed_scale, zoom, zoomed_viewport, zoomed_root) = read(cx);
+        assert_eq!(zoom, 2.0);
+        assert_eq!(zoomed_scale, scale * 2.0);
+        assert_eq!(zoomed_viewport, size(viewport.width * 0.5, viewport.height * 0.5));
+        assert_eq!(zoomed_root.expect("the root is drawn").size, zoomed_viewport);
     }
 
     #[gpui::test]

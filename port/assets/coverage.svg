@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 294" role="img" aria-labelledby="title description">
-<title id="title">Parts verified and milestone tasks completed · 646 of 677</title>
-<desc id="description">Parts that match VS Code 1.151.0 by area · 411 of 442 verified. Built-in extensions 89 of 90, Workbench features 65 of 73, Platform services 61 of 69, Workbench services 60 of 67, Extension API 57 of 59, Editor features 57 of 57, Window parts 9 of 12, Extension host 6 of 7, Whole-app checks 5 of 5, Text editor core 1 of 2, Port-only features 1 of 1, Base library 0 of 0.</desc>
+<title id="title">Parts verified and milestone tasks completed · 647 of 677</title>
+<desc id="description">Parts that match VS Code 1.151.0 by area · 412 of 442 verified. Built-in extensions 89 of 90, Workbench features 65 of 73, Platform services 62 of 69, Workbench services 60 of 67, Extension API 57 of 59, Editor features 57 of 57, Window parts 9 of 12, Extension host 6 of 7, Whole-app checks 5 of 5, Text editor core 1 of 2, Port-only features 1 of 1, Base library 0 of 0.</desc>
 <style>
 :root{--bg:#fff;--fg:#1f2328;--muted:#59636e;--track:#d1d9e0;--green:#1a7f37;--panel:#f6f8fa}
 @media(prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--muted:#a0a9b3;--track:#3d444d;--green:#3fb950;--panel:#161b22}}
@@ -11,10 +11,10 @@ text{font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;fill:var(-
 <rect width="880" height="294" rx="10" fill="var(--bg)"/>
 <rect width="880" height="66" rx="10" fill="var(--panel)"/>
 <text class="heading" x="18" y="28">Parts verified and milestone tasks completed</text>
-<text class="heading" x="862" y="28" text-anchor="end">646 / 677</text>
+<text class="heading" x="862" y="28" text-anchor="end">647 / 677</text>
 <rect x="18" y="42" width="844" height="10" rx="4" fill="var(--track)"/>
-<rect x="18" y="42" width="805" height="10" rx="4" fill="var(--green)"/>
-<text x="18" y="92" style="fill:var(--muted)">Parts that match VS Code 1.151.0 by area · 411 of 442 verified</text>
+<rect x="18" y="42" width="807" height="10" rx="4" fill="var(--green)"/>
+<text x="18" y="92" style="fill:var(--muted)">Parts that match VS Code 1.151.0 by area · 412 of 442 verified</text>
 <text x="18" y="121">Built-in extensions</text>
 <rect x="176" y="111" width="142" height="10" rx="4" fill="var(--track)"/>
 <rect x="176" y="111" width="140" height="10" rx="4" fill="var(--green)"/>
@@ -25,8 +25,8 @@ text{font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;fill:var(-
 <text class="count" x="418" y="151">65 / 73</text>
 <text x="18" y="181">Platform services</text>
 <rect x="176" y="171" width="142" height="10" rx="4" fill="var(--track)"/>
-<rect x="176" y="171" width="126" height="10" rx="4" fill="var(--green)"/>
-<text class="count" x="418" y="181">61 / 69</text>
+<rect x="176" y="171" width="128" height="10" rx="4" fill="var(--green)"/>
+<text class="count" x="418" y="181">62 / 69</text>
 <text x="18" y="211">Workbench services</text>
 <rect x="176" y="201" width="142" height="10" rx="4" fill="var(--track)"/>
 <rect x="176" y="201" width="127" height="10" rx="4" fill="var(--green)"/>

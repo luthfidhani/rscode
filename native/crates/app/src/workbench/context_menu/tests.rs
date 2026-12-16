@@ -183,3 +183,46 @@ fn translated_copy_path_keeps_its_accelerator_and_dispatches_the_same_command(cx
     cx.run_until_parked();
     assert_eq!(*calls.borrow(), [vec![json!("folder/{0}.txt")], vec![json!("folder/{0}.txt")]]);
 }
+
+/// The hide timer closes a submenu between two frames: the last frame's rows still take the pointer until the next one
+/// draws, so a move or a click on a row whose submenu, or whose place in it, is gone does nothing (rscode#716).
+#[gpui::test]
+fn the_rows_of_a_closed_submenu_ignore_the_pointer(cx: &mut TestAppContext) {
+    let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
+    let themes = scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap();
+    let theme = load_theme(&[themes], "Dark Modern").unwrap();
+    let (workbench, cx) = cx.add_window_view(|_, cx| Workbench::new(theme, app_root.clone(), None, Languages::new(&[]), crate::default_settings(), HostSync::new(std::sync::mpsc::channel().0), cx));
+    let command = |id: &str| MenuAction::Command { id: id.into(), title: id.into(), enabled: true, checked: false, alt: None };
+    let actions = vec![MenuAction::Submenu { title: "More".into(), actions: vec![command("port.first"), command("port.second")], checked: false }];
+    for (remaining_levels, remaining_items) in [(1, 0), (2, 1)] {
+        for click in [false, true] {
+            workbench.update_in(cx, |workbench, window, cx| {
+                let anchor = Bounds { origin: point(px(100.), px(100.)), size: size(px(0.), px(0.)) };
+                workbench.show_context_menu_actions(actions.clone(), &Default::default(), anchor, Vec::new(), window, cx);
+                workbench.open_context_submenu(0, 0, false, window, cx);
+                workbench.context_menu.as_mut().unwrap().mouse_up_enabled = true;
+            });
+            cx.run_until_parked();
+            let second_row = workbench.read_with(cx, |workbench, _| workbench.context_menu.as_ref().unwrap().levels[1].origin) + point(px(20.), px(1. + 4. + 24. + 12.));
+            // One update: no frame draws between the close and the event.
+            cx.update(|window, cx| {
+                workbench.update(cx, |workbench, _| {
+                    let menu = workbench.context_menu.as_mut().unwrap();
+                    menu.levels.truncate(remaining_levels);
+                    if let Some(submenu) = menu.levels.get_mut(1) {
+                        submenu.actions.truncate(remaining_items);
+                    }
+                });
+                let event = match click {
+                    true => gpui::PlatformInput::MouseUp(gpui::MouseUpEvent { button: gpui::MouseButton::Left, position: second_row, modifiers: Default::default(), click_count: 1 }),
+                    false => gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position: second_row, pressed_button: None, modifiers: Default::default() }),
+                };
+                assert!(!window.dispatch_event(event, cx).propagate || !click, "the click reaches the row of the last frame");
+            });
+            let focused = workbench.read_with(cx, |workbench, _| workbench.context_menu.as_ref().map(|menu| menu.levels.iter().map(|level| level.focused).collect::<Vec<_>>()));
+            assert_eq!(focused, Some([Some(0), None][..remaining_levels].to_vec()), "the menu stays as it was");
+            workbench.update_in(cx, |workbench, window, cx| workbench.hide_context_menu(window, cx));
+            cx.run_until_parked();
+        }
+    }
+}

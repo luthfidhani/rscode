@@ -436,3 +436,54 @@ fn localized_icon_theme_entries_keep_contributed_labels_and_settings_ids() {
     assert_eq!(picks, [crate::product_icons::DEFAULT_PRODUCT_ICON_THEME]);
     assert!(matches!(&entries[1], Entry::Item(item) if item.label == "Standard"));
 }
+
+#[gpui::test]
+fn running_extensions_reload_the_current_theme_with_contributed_colors(cx: &mut TestAppContext) {
+    let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
+    let theme_defaults = scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap();
+    let dir = std::env::temp_dir().join(format!("code-gpui-theme-reload-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("User")).unwrap();
+    std::fs::write(dir.join("User/settings.json"), r#"{ "workbench.colorTheme": "Dark Modern" }"#).unwrap();
+
+    let settings = Settings::load(Registry::with_extensions(&[]), dir.join("User"), None);
+    let theme = load_theme(std::slice::from_ref(&theme_defaults), "Dark Modern").unwrap();
+    let settings = Arc::new(Mutex::new(settings));
+    let (sender, _messages) = std::sync::mpsc::channel();
+    let (workbench, cx) = cx.add_window_view(|_, cx| {
+        let mut workbench = Workbench::new(theme, app_root.clone(), None, Languages::new(&[]), settings.clone(), HostSync::new(sender), cx);
+        workbench.color_themes = color_themes(std::slice::from_ref(&theme_defaults)).unwrap();
+        workbench
+    });
+
+    workbench.update(cx, |workbench, cx| {
+        assert_eq!(workbench.theme.settings_id, "Dark Modern");
+        assert_eq!(workbench.theme.color("gitlens.trailingLineForegroundColor"), None);
+
+        let contributed = exthost::scan::ScannedExtension {
+            id: "eamodio.gitlens".into(),
+            location: dir.join("gitlens"),
+            description: json!({
+                "name": "gitlens",
+                "publisher": "eamodio",
+                "contributes": {
+                    "colors": [{
+                        "id": "gitlens.trailingLineForegroundColor",
+                        "defaults": {
+                            "dark": "#99999959",
+                            "light": "#99999959",
+                            "highContrast": "#99999959"
+                        }
+                    }]
+                }
+            })
+            .into(),
+        };
+        workbench.set_running_extensions(vec![theme_defaults, contributed], cx);
+
+        assert_eq!(workbench.theme.settings_id, "Dark Modern");
+        let color = workbench.theme.color("gitlens.trailingLineForegroundColor").expect("contributed color after extension install");
+        assert!(color.a < 0.5, "expected semi-transparent alpha, got {}", color.a);
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}

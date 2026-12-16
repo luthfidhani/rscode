@@ -63,6 +63,7 @@ Before you write a helper, look for its home here. Each row is the one place the
 | Message dialog | `app/src/dialog.rs::show_message_box` |
 | File open or save dialog | `app/src/workbench/file_dialogs.rs::show_open_dialog`, `app/src/workbench/file_dialogs.rs::show_save_dialog` |
 | Open an editor | `app/src/workbench.rs::open_file` |
+| Whether a window is full screen, or toggle it | `app/src/full_screen.rs::is_full_screen`, `app/src/full_screen.rs::toggle_full_screen`, never GPUI's `Window::is_fullscreen`: it misses simple full screen |
 | Open a link or a URI | `app/src/workbench/opener.rs::open_link` |
 | Status bar entry | `app/src/workbench/status_entries.rs::status_bar_entry` |
 | Read or write a setting | `app/src/workbench/explorer_actions.rs::setting`, `app/src/workbench/explorer_actions.rs::update_setting` ([settings-and-storage.md](settings-and-storage.md)) |
@@ -95,6 +96,7 @@ A model knows the stock library. The port uses a fork, a pin or only a part of i
 | libghostty-vt | The terminal screen, from a fork of libghostty-rs pinned by commit in `native/crates/ghostty_vt/Cargo.toml`. It needs Zig 0.17 to build. Its key encoder is not used. | [terminal.md](terminal.md) |
 | Web views | No wry. Each OS has its own: WKWebView, WebKitGTK, WebView2. | [webviews.md](webviews.md) |
 | Oniguruma | TextMate grammars run on `onig`, not on the `regex` crate: the grammars need its syntax. `onig` is a copy in `native/vendor/onig` where a search error, such as the backtracking retry limit, reads as no match instead of a panic. | [editor.md](editor.md); `native/vendor/README.md` |
+| AccessKit (macOS) | `accesskit_macos` 0.26.3 is a copy in `native/vendor/accesskit_macos` with 0.27.3's `subclass.rs`: dropping a window's adapter leaves the content view's class alone when KVO subclassed it. | `native/vendor/README.md` |
 | tree-sitter | Grammars are wasm modules, not native libraries: the `tree-sitter` crate runs them on wasmtime (feature `wasm`), one engine for every grammar and one store per parser, the parsers pooled. VS Code's queries name TextMate scopes directly, so their capture names are the scopes the themes match. | [tree-sitter.md](tree-sitter.md) |
 | SQLite | `rusqlite`, reading and writing upstream's `state.vscdb` format. | [settings-and-storage.md](settings-and-storage.md) |
 

@@ -957,8 +957,9 @@ impl Workbench {
                     .flex()
                     .items_center()
                     // timelinePane.ts creates the row's resource label with `supportIcons`.
-                    .child(self.highlighted_label(&item.label, &[], foreground, 16., foreground))
-                    .children(item.description.clone().map(|description| div().ml(px(6.)).text_size(px(12.)).opacity(0.7).child(description))),
+                    // Each part shrinks with an ellipsis instead of drawing over the next (`.monaco-icon-label` text-overflow).
+                    .child(div().min_w_0().truncate().child(self.highlighted_label(&item.label, &[], foreground, 16., foreground)))
+                    .children(item.description.clone().map(|description| div().ml(px(6.)).min_w_0().truncate().text_size(px(12.)).opacity(0.7).child(description))),
             )
             .child(timestamp)
             .children(inline)

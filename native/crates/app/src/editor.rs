@@ -1885,8 +1885,16 @@ impl EditorGroup {
         }
         let uri = editor.document().uri_string();
         if let Some(state) = self.view_states.load(&uri) {
-            editor.restore_view_state(&state, self.viewport);
+            // The group's viewport may still hold the previous editor's `scrollBeyondLastLine`; clamp with this one's.
+            let viewport = Viewport { scroll_beyond_last_line: self.scroll_beyond_last_line(editor), ..self.viewport };
+            editor.restore_view_state(&state, viewport);
         }
+    }
+
+    /// `editor.scrollBeyondLastLine` for `editor` (with its language block); file restore has no forced-off kinds.
+    fn scroll_beyond_last_line(&self, editor: &OpenEditor) -> bool {
+        let Some(settings) = &self.disposed.settings else { return true };
+        crate::workbench::editor_options::SCROLL_BEYOND_LAST_LINE.read(&settings.lock().unwrap(), editor)
     }
 
     pub fn pin(&mut self, index: usize) {

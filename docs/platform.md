@@ -26,6 +26,7 @@ When the split is small, the OS code stays in the portable file as `cfg` functio
 | Keyboard layout | `app/src/keyboard_layout.rs` | UCKeyTranslate | The X server's XKB keymap | `app/src/keyboard_layout/windows.rs` |
 | Policies | `app/src/policy.rs` | CFPreferences | A policy file | `app/src/policy/windows.rs` |
 | System-wide keybindings | `app/src/system_wide_keybindings.rs` | Carbon hot keys | X11 key grabs or the GlobalShortcuts portal | `app/src/system_wide_keybindings/windows.rs` |
+| Simple full screen (`window.nativeFullScreen` off) | `app/src/full_screen.rs` | Presentation options and the window frame, `app/src/full_screen/macos.rs` | None: full screen is GPUI's | None: full screen is GPUI's |
 | Webview | `app/src/webview.rs` | WKWebView | WebKitGTK | WebView2 |
 | HTTP requests and proxy | `exthost/src/request.rs` | NSURLSession | curl, `exthost/src/request/linux.rs` | The same curl code, with the proxy from WinHTTP |
 | Secrets | `exthost/src/main_thread_secret_state.rs` | Keychain | Secret Service | Credential Manager |

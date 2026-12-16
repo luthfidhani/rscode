@@ -549,8 +549,9 @@ impl Workbench {
             "redo" => input.undo(true),
             "editor.action.selectAll" => input.select_all(),
             "editor.action.clipboardCutAction" => input.insert(None, ""),
-            // The find widget's textareas keep the line breaks of what is pasted, a single-line input drops them.
-            "editor.action.clipboardPasteAction" if matches!(id, InputId::Find | InputId::Replace) => input.insert(None, &super::find_widget::textarea_value(&pasted)),
+            // The find widget's textareas and the SCM input editor keep the line breaks of what is pasted, a
+            // single-line input drops them.
+            "editor.action.clipboardPasteAction" if matches!(id, InputId::Find | InputId::Replace | InputId::ScmInput) => input.insert(None, &super::find_widget::textarea_value(&pasted)),
             "editor.action.clipboardPasteAction" => input.insert(None, &pasted.replace(['\r', '\n'], "")),
             _ => {}
         }))
@@ -562,6 +563,13 @@ impl Workbench {
         let modifiers = keystroke.modifiers;
         // findWidget.ts `_onFindInputKeyDown`: Ctrl+Enter no keybinding took inserts a line break.
         if matches!(id, InputId::Find | InputId::Replace) && keystroke.key == "enter" && modifiers == (Modifiers { control: true, ..Modifiers::default() }) {
+            cx.stop_propagation();
+            self.edit_input_box(id, window, cx, |input| input.insert(None, "\n"));
+            return;
+        }
+        // scmInput.ts: the input is a code editor, where Enter and Shift+Enter type a line break; Ctrl/Cmd+Enter
+        // is `scm.acceptInput`.
+        if id == InputId::ScmInput && keystroke.key == "enter" && !modifiers.control && !modifiers.platform && !modifiers.alt && self.input_view(id).marked.is_none() {
             cx.stop_propagation();
             self.edit_input_box(id, window, cx, |input| input.insert(None, "\n"));
             return;
@@ -737,6 +745,9 @@ impl Workbench {
         let caret_on = look.focused && self.input_caret_on(id, cx.background_executor().now().saturating_duration_since(view.caret_moved));
         // A Monaco cursor is `lineHeight` tall; these inputs' elements are one editor line.
         let full_height_caret = matches!(id, InputId::SettingsSearch | InputId::DebugConsole);
+        // The distance between the lines of a value that holds several: the SCM input editor's `lineHeight`, else the
+        // find widget's textarea's 19px.
+        let multiline_height = px(if id == InputId::ScmInput { self.scm_input_line_height() } else { 19. });
         let layout = view.text.clone();
         let focus = self.input_focus(id).clone();
         let workbench = cx.entity();
@@ -815,7 +826,7 @@ impl Workbench {
                         let plain = |len: usize| TextRun { len, font: font.clone(), color: text_color.into(), background_color: None, underline: None, strikethrough: None };
                         // The find widget's textarea: lines 19px apart below its 2px padding, scrolled to the caret.
                         let multiline = display.contains('\n');
-                        let (line_height, content_top) = if multiline { (px(19.), bounds.origin.y + px(2.)) } else { (line_height, origin_y) };
+                        let (line_height, content_top) = if multiline { (multiline_height, bounds.origin.y + px(2.)) } else { (line_height, origin_y) };
                         let mut lines = Vec::new();
                         let (mut byte_start, mut char_start) = (0, 0);
                         for line_text in display.split('\n') {

@@ -934,6 +934,73 @@ impl PlatformInput {
             | PlatformInput::FileDrop(_) => None,
         }
     }
+
+    /// Scales every window-space position by `factor`. The platform reports positions in the
+    /// display's logical pixels; a window with a UI zoom factor lays out in pixels shrunk by it.
+    /// Scroll and pinch deltas are distances, not positions, and stay as the platform reports them.
+    pub(crate) fn scale_positions(self, factor: f32) -> Self {
+        if factor == 1.0 {
+            return self;
+        }
+        let point = |point: Point<Pixels>| point * factor;
+        match self {
+            PlatformInput::MouseDown(mut event) => {
+                event.position = point(event.position);
+                PlatformInput::MouseDown(event)
+            }
+            PlatformInput::MouseUp(mut event) => {
+                event.position = point(event.position);
+                PlatformInput::MouseUp(event)
+            }
+            PlatformInput::MousePressure(mut event) => {
+                event.position = point(event.position);
+                PlatformInput::MousePressure(event)
+            }
+            PlatformInput::MouseMove(mut event) => {
+                event.position = point(event.position);
+                PlatformInput::MouseMove(event)
+            }
+            PlatformInput::MouseExited(mut event) => {
+                event.position = point(event.position);
+                PlatformInput::MouseExited(event)
+            }
+            PlatformInput::Scroll(mut event) => {
+                event.position = point(event.position);
+                PlatformInput::Scroll(event)
+            }
+            PlatformInput::Pinch(mut event) => {
+                event.position = point(event.position);
+                PlatformInput::Pinch(event)
+            }
+            PlatformInput::LongPress(mut event) => {
+                event.start_position = point(event.start_position);
+                event.position = point(event.position);
+                PlatformInput::LongPress(event)
+            }
+            PlatformInput::TouchDrag(mut event) => {
+                event.start_position = point(event.start_position);
+                event.position = point(event.position);
+                PlatformInput::TouchDrag(event)
+            }
+            PlatformInput::BackGesture(mut event) => {
+                event.start_position = point(event.start_position);
+                PlatformInput::BackGesture(event)
+            }
+            PlatformInput::FileDrop(event) => PlatformInput::FileDrop(match event {
+                FileDropEvent::Entered { position, paths } => FileDropEvent::Entered { position: point(position), paths },
+                FileDropEvent::Pending { position } => FileDropEvent::Pending { position: point(position) },
+                FileDropEvent::Submit { position } => FileDropEvent::Submit { position: point(position) },
+                FileDropEvent::Exited => FileDropEvent::Exited,
+                FileDropEvent::Ended => FileDropEvent::Ended,
+            }),
+            PlatformInput::Touch(mut event) => {
+                event.position = point(event.position);
+                event.predicted_position = event.predicted_position.map(point);
+                PlatformInput::Touch(event)
+            }
+            other => other,
+        }
+    }
 }
 
 #[cfg(test)]

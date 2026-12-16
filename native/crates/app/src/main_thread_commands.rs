@@ -354,8 +354,12 @@ fn route(proxy: &str, method: &str) -> Option<(Path, Handler)> {
         ("workbench", "providerFilesChanged") => (Forwarded, |workbench, request, _, cx| {
             let changes = arg(&request, 0);
             for change in changes.as_array().into_iter().flatten() {
-                let scheme = change["resource"]["scheme"].as_str().unwrap_or_default().to_owned();
-                workbench.provider_files_changed(&scheme, change["resource"]["path"].as_str(), cx);
+                let resource = &change["resource"];
+                let scheme = resource["scheme"].as_str().unwrap_or_default().to_owned();
+                if matches!(change["type"].as_u64(), Some(0 | 1)) {
+                    workbench.reload_provider_model(resource, cx);
+                }
+                workbench.provider_files_changed(&scheme, resource["path"].as_str(), cx);
             }
             Outcome::done()
         }),

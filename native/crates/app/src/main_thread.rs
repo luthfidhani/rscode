@@ -49,19 +49,20 @@ impl MainThread for WorkbenchMainThread {
                 _ => Value::Null,
             })
             .collect();
+        let arg = |i: usize| args.get(i).unwrap_or(&Value::Null);
         match (proxy, method) {
             ("MainThreadDocumentContentProviders", "$registerTextContentProvider") => {
-                self.content_providers.register(args[0].clone(), args[1].as_str().unwrap_or_default().to_string());
+                self.content_providers.register(arg(0).clone(), arg(1).as_str().unwrap_or_default().to_string());
                 return Some(Ok(Reply::Empty));
             }
             ("MainThreadDocumentContentProviders", "$unregisterTextContentProvider") => {
-                self.content_providers.unregister(&args[0]);
+                self.content_providers.unregister(arg(0));
                 return Some(Ok(Reply::Empty));
             }
-            ("MainThreadWindow", "$asExternalUri") => return Some(as_external_uri(session, &args[0])),
+            ("MainThreadWindow", "$asExternalUri") => return Some(as_external_uri(session, arg(0))),
             // Recorded for Developer: Startup Performance; the session still handles them.
             ("MainThreadExtensionService", "$setPerformanceMarks") => {
-                crate::perf::set_ext_host_marks(&args[0]);
+                crate::perf::set_ext_host_marks(arg(0));
                 return None;
             }
             ("MainThreadExtensionService", "$onDidActivateExtension") => {
@@ -84,7 +85,7 @@ impl MainThread for WorkbenchMainThread {
         // mainThreadFileSystem.ts reads and writes through the extension host; the session thread can call it, the GPUI thread cannot.
         // Other host requests can come without arguments; only these two carry the document uri first.
         let is_document_request = matches!(method, "$tryOpenDocument" | "$trySaveDocument");
-        let scheme = if is_document_request { args[0]["scheme"].as_str().unwrap_or_default() } else { "" };
+        let scheme = if is_document_request { args.first().unwrap_or(&Value::Null)["scheme"].as_str().unwrap_or_default() } else { "" };
         let capabilities = if is_document_request { (Providers { session: &mut *session }).capabilities(scheme) } else { None };
         // host_requests.rs opens `vscode` documents: the default settings content lives in the workbench.
         let through_provider = scheme != "file" && scheme != "vscode" && capabilities.is_some();
@@ -92,6 +93,9 @@ impl MainThread for WorkbenchMainThread {
             // host_requests.rs reads the provider's bytes at 2 and whether paths ignore case at 3.
             args.resize(3, Value::Null);
             args.push(json!(capabilities.is_some_and(|capabilities| capabilities & files::PATH_CASE_SENSITIVE == 0)));
+        }
+        if method == "$trySaveDocument" && args.is_empty() {
+            args.push(Value::Null);
         }
         if method == "$trySaveDocument" && self.ask("workbench", "isDirty", vec![args[0].clone()]) == Ok(json!(true)) {
             participate_in_save(session, &args[0]);

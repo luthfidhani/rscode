@@ -145,6 +145,21 @@ fn open_plaintext<'a>(cx: &'a mut TestAppContext, test: &str, settings: &str) ->
     (workbench, cx, dir)
 }
 
+/// viewLayout.ts / textEditor.ts: `scrollBeyondLastLine` follows the setting and the language block; the workbench
+/// helper feeds the viewport, overview ruler and minimap.
+#[gpui::test]
+fn scroll_beyond_last_line_takes_the_setting_and_language_block(cx: &mut TestAppContext) {
+    let settings = r#"{ "editor.scrollBeyondLastLine": true, "[plaintext]": { "editor.scrollBeyondLastLine": false } }"#;
+    let (workbench, cx, dir) = open_plaintext(cx, "scroll-beyond", settings);
+    workbench.read_with(cx, |workbench, _| {
+        let editor = workbench.editors.active().unwrap();
+        assert_eq!(editor.document().language_id, "plaintext");
+        assert!(!workbench.scroll_beyond_last_line(editor, false));
+        assert!(workbench.global_editor_option(&SCROLL_BEYOND_LAST_LINE));
+    });
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// textResourceConfigurationService.ts `getValue(resource, position, section)`: a code editor reads its options with
 /// its language's `[lang]` block; outside one the block does not apply.
 #[gpui::test]

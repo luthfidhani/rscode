@@ -138,7 +138,7 @@ impl Workbench {
     pub(in crate::workbench) fn set_menubar_unfocused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let hidden = match menubar_visibility(&self.setting("window.menuBarVisibility")) {
             "toggle" | "hidden" => true,
-            "classic" => window.is_fullscreen(),
+            "classic" => crate::full_screen::is_full_screen(window),
             _ => false,
         };
         self.set_menubar_state(if hidden { MenubarState::Hidden } else { MenubarState::Visible }, window, cx);

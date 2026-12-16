@@ -65,7 +65,7 @@ type Stat = (SystemTime, u64);
 
 #[derive(Default)]
 pub(super) struct TextFiles {
-    stats: HashMap<(String, PathBuf), Stat>,
+    pub(super) stats: HashMap<(String, PathBuf), Stat>,
     /// textFileEditorModel.ts `preferredLanguageId`: models whose language was picked, which `files.associations`
     /// leaves alone.
     pub preferred_languages: HashSet<(String, PathBuf)>,
@@ -789,6 +789,7 @@ impl Workbench {
                 eprintln!("[File Watcher] {}: {error}", folder.display());
             }
         }
+        self.file_changes.set_workspace_watcher(&watcher);
         self.text_files.watcher = Some(watcher);
         self.watch_visible_file();
         cx.spawn(async move |workbench, cx| {
@@ -919,6 +920,41 @@ impl Workbench {
         self.update_model(scheme, path, &encoding::decode(&bytes, &encoding), true, cx);
         self.text_files.stats.insert(key, disk);
         cx.notify();
+    }
+
+    /// `FileService.onDidFilesChange` for a non-disk scheme (for example `git:`): reloads a clean open model
+    /// through its extension host provider (`resolveTextContent`) and applies the update via `update_model`.
+    pub(crate) fn reload_provider_model(&mut self, uri: &Value, cx: &mut Context<Self>) {
+        let Ok((scheme, path)) = super::host_requests::uri_parts(uri) else { return };
+        if on_disk(scheme) || scheme == "untitled" {
+            return;
+        }
+        let Some(model) = self.editors.model(scheme, &path) else { return };
+        if model.is_dirty() {
+            return;
+        }
+        let scheme = scheme.to_owned();
+        let read = self.host.call("workbench", "resolveTextContent", vec![uri.clone()]);
+        cx.spawn(async move |workbench, cx| {
+            let Ok(Ok(content)) = read.await else { return };
+            let _ = workbench.update(cx, |workbench, cx| {
+                let Some(model) = workbench.editors.model(&scheme, &path) else { return };
+                if model.is_dirty() {
+                    return;
+                }
+                let text = match content {
+                    Value::String(text) => text,
+                    Value::Array(_) => {
+                        let Ok(bytes) = serde_json::from_value::<Vec<u8>>(content) else { return };
+                        encoding::decode(&bytes, &model.document().encoding)
+                    }
+                    _ => return,
+                };
+                workbench.update_model(&scheme, &path, &text, true, cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 }
 

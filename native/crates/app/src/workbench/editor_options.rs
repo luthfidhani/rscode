@@ -2,25 +2,34 @@
 //! `validate`, read for a code editor with its language's `[lang]` block or, outside one, from the configuration.
 
 use config::configuration::Overrides;
+use config::service::Settings;
 use serde_json::{Value, json};
 
 use super::Workbench;
+use super::editor_view::font_info::{FONT_LIGATURES_OFF, FONT_LIGATURES_ON};
 use crate::editor::OpenEditor;
 
 /// editorOptions.ts `IEditorOption`: the setting and its `validate`, which falls back to the option's default.
-pub(super) struct EditorOption<T> {
+pub(crate) struct EditorOption<T> {
     pub(super) key: &'static str,
     validate: fn(&Value) -> T,
+}
+
+impl<T> EditorOption<T> {
+    /// textEditor.ts / textResourceConfigurationService.ts: the option for a code editor's resource and language.
+    pub(crate) fn read(&self, settings: &Settings, editor: &OpenEditor) -> T {
+        let document = editor.document();
+        let overrides = Overrides { resource: Some(&document.path), override_identifier: Some(&document.language_id) };
+        let value = settings.get_value(Some(self.key), &overrides);
+        (self.validate)(value.as_ref().unwrap_or(&Value::Null))
+    }
 }
 
 impl Workbench {
     /// textEditor.ts `updateEditorConfiguration`: a code editor's option, read for its resource and language
     /// (textResourceConfigurationService.ts), so a `[lang]` block overrides it.
     pub(super) fn editor_option<T>(&self, editor: &OpenEditor, option: &EditorOption<T>) -> T {
-        let document = editor.document();
-        let overrides = Overrides { resource: Some(&document.path), override_identifier: Some(&document.language_id) };
-        let value = self.settings.lock().unwrap().get_value(Some(option.key), &overrides);
-        (option.validate)(value.as_ref().unwrap_or(&Value::Null))
+        option.read(&self.settings.lock().unwrap(), editor)
     }
 
     /// `editor_option` of the active code editor, the one `with_group` and `with_code_editor` put under the mouse,
@@ -74,6 +83,9 @@ pub(super) const FIND_LOOP: EditorOption<bool> = EditorOption { key: "editor.fin
 pub(super) const FIND_SEED_SEARCH_STRING_FROM_SELECTION: EditorOption<&str> = EditorOption { key: "editor.find.seedSearchStringFromSelection", validate: |value| find_string_set(value, "always", &["never", "always", "selection"]) };
 pub(super) const FOLDING: EditorOption<bool> = EditorOption { key: "editor.folding", validate: |value| boolean(value, true) };
 pub(super) const FONT_FAMILY: EditorOption<String> = EditorOption { key: "editor.fontFamily", validate: |value| string(value, DEFAULT_FONT_FAMILY) };
+/// `EditorFontLigatures.validate`: the CSS `font-feature-settings` of the editor's text, `liga` and `calt` off unless
+/// a truthy value or `"true"` turns them on, any other string the property itself; as GPUI's font features.
+pub(super) const FONT_LIGATURES: EditorOption<gpui::FontFeatures> = EditorOption { key: "editor.fontLigatures", validate: |value| super::editor_view::font_info::font_feature_settings(font_ligatures(value)) };
 /// `EditorFontSize.validate`: 0 is the default, else clamped to 6 to 100.
 pub(super) const FONT_SIZE: EditorOption<f32> = EditorOption { key: "editor.fontSize", validate: |value| match float(value, DEFAULT_FONT_SIZE as f64) { 0. => DEFAULT_FONT_SIZE, size => size.clamp(6., 100.) as f32 } };
 /// `EditorFontWeight.validate`: "normal" (400), "bold" (700), else a number clamped to 1 to 1000; anything else is "normal".
@@ -123,7 +135,7 @@ pub(super) const RENAME_ENABLE_PREVIEW: EditorOption<bool> = EditorOption { key:
 pub(super) const RENDER_CONTROL_CHARACTERS: EditorOption<bool> = EditorOption { key: "editor.renderControlCharacters", validate: |value| boolean(value, true) };
 pub(super) const RENDER_WHITESPACE: EditorOption<&str> = EditorOption { key: "editor.renderWhitespace", validate: |value| string_set(value, "selection", &["none", "boundary", "selection", "trailing", "all"]) };
 pub(super) const ROUNDED_SELECTION: EditorOption<bool> = EditorOption { key: "editor.roundedSelection", validate: |value| boolean(value, true) };
-pub(super) const SCROLL_BEYOND_LAST_LINE: EditorOption<bool> = EditorOption { key: "editor.scrollBeyondLastLine", validate: |value| boolean(value, true) };
+pub(crate) const SCROLL_BEYOND_LAST_LINE: EditorOption<bool> = EditorOption { key: "editor.scrollBeyondLastLine", validate: |value| boolean(value, true) };
 pub(super) const SCROLL_ON_MIDDLE_CLICK: EditorOption<bool> = EditorOption { key: "editor.scrollOnMiddleClick", validate: |value| boolean(value, false) };
 /// `EditorScrollbar.validate`: clamped to 0 to 1000.
 pub(super) const SCROLLBAR_HORIZONTAL_SCROLLBAR_SIZE: EditorOption<usize> = EditorOption { key: "editor.scrollbar.horizontalScrollbarSize", validate: |value| clamped_int(value, 12, 0, 1000) };
@@ -157,6 +169,18 @@ pub(super) const UNICODE_HIGHLIGHT_ALLOWED_CHARACTERS: EditorOption<Value> = Edi
 };
 pub(super) const WORD_SEPARATORS: EditorOption<String> = EditorOption { key: "editor.wordSeparators", validate: |value| string(value, crate::editor::word_operations::DEFAULT_WORD_SEPARATORS) };
 pub(super) const WORD_WRAP_INDICATOR: EditorOption<bool> = EditorOption { key: "editor.wordWrapIndicator", validate: |value| boolean(value, false) };
+
+/// `EditorFontLigatures.validate`: `EditorFontLigatures.OFF` when undefined, `"false"`, empty or falsy.
+fn font_ligatures(value: &Value) -> &str {
+    match value {
+        Value::Null | Value::Bool(false) => FONT_LIGATURES_OFF,
+        Value::String(text) if text.is_empty() || text == "false" => FONT_LIGATURES_OFF,
+        Value::String(text) if text == "true" => FONT_LIGATURES_ON,
+        Value::String(text) => text,
+        Value::Number(number) if number.as_f64() == Some(0.) => FONT_LIGATURES_OFF,
+        _ => FONT_LIGATURES_ON,
+    }
+}
 
 /// editorOptions.ts `boolean`: the string `"false"` is false, any other value is JavaScript's `Boolean(value)`.
 /// shortcut: an unset option and an explicit `null` are both the default, upstream makes `null` false.

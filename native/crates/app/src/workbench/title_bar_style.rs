@@ -35,7 +35,7 @@ pub fn draws_window_frame(window: &Window) -> bool {
 /// The edges that resize a window the workbench draws the frame of, over the rest of the window's root. An edge tiled
 /// against the screen or another window, and every edge of a maximized or full screen window, does not resize.
 pub fn resize_edges(window: &Window) -> Option<Div> {
-    if !cfg!(target_os = "linux") || window.is_fullscreen() || window.is_maximized() {
+    if !cfg!(target_os = "linux") || crate::full_screen::is_full_screen(window) || window.is_maximized() {
         return None;
     }
     let Decorations::Client { tiling } = window.window_decorations() else { return None };
@@ -123,7 +123,7 @@ impl super::Workbench {
 
     /// layoutService.ts `shouldShowCustomTitleBar` for the main window, without the menu bar's Alt toggle.
     pub(super) fn shows_custom_title_bar(&self, window: &Window) -> bool {
-        let fullscreen = window.is_fullscreen();
+        let fullscreen = crate::full_screen::is_full_screen(window);
         let native_title_bar = cfg!(target_os = "linux") && self.native_title_bar;
         match self.setting("window.customTitleBarVisibility").as_str() {
             Some("never") if native_title_bar => return false,

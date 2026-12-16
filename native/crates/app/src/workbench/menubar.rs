@@ -275,14 +275,14 @@ impl Workbench {
         let native_title_bar = cfg!(target_os = "linux") && self.native_title_bar;
         div()
             .flex()
-            .when(!window.is_fullscreen() && !native_title_bar, |left| left.child(icon))
+            .when(!crate::full_screen::is_full_screen(window) && !native_title_bar, |left| left.child(icon))
             .children((!auxiliary && !self.has_native_menu()).then(|| self.custom_menubar(foreground, context, window, cx)).flatten())
     }
 
     /// The menu bar Electron puts under the desktop's title bar on Linux (window.ts `hasNativeMenu`, GTK's menu bar):
     /// the port's menu bar in a row of its own, as gpui_platform_linux draws no menu bar.
     pub(super) fn native_menu_bar(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        if !self.has_native_menu() || window.is_fullscreen() {
+        if !self.has_native_menu() || crate::full_screen::is_full_screen(window) {
             return None;
         }
         let foreground = self.color("menu.foreground");

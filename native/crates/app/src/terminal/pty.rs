@@ -17,9 +17,13 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 #[cfg(unix)]
 use std::process::{Command, Stdio};
+#[cfg(unix)]
+use std::sync::Arc;
 
 #[cfg(unix)]
 use futures::channel::mpsc::UnboundedSender;
+#[cfg(unix)]
+use crate::terminal::flow_control::FlowControl;
 
 #[cfg(windows)]
 mod conpty;
@@ -40,7 +44,7 @@ pub struct Pty {
 
 #[cfg(unix)]
 impl Pty {
-    pub fn spawn(executable: &Path, args: &[String], cwd: &Path, env: &HashMap<String, String>, cols: u16, rows: u16, _conpty_inherit_cursor: bool, events: UnboundedSender<PtyEvent>) -> io::Result<Pty> {
+    pub fn spawn(executable: &Path, args: &[String], cwd: &Path, env: &HashMap<String, String>, cols: u16, rows: u16, _conpty_inherit_cursor: bool, events: UnboundedSender<PtyEvent>, flow_control: Arc<FlowControl>) -> io::Result<Pty> {
         let (master, slave) = open_pty(cols, rows)?;
         let master_fd = master.as_raw_fd();
         let mut command = Command::new(executable);
@@ -66,6 +70,7 @@ impl Pty {
         let master = File::from(master);
         let mut reader = master.try_clone()?;
         let data_events = events.clone();
+        let wait_flow = flow_control.clone();
         let (read_done, read_finished) = std::sync::mpsc::channel::<()>();
         std::thread::Builder::new().name("pty-read".into()).spawn(move || {
             let _read_done = read_done;
@@ -74,18 +79,24 @@ impl Pty {
                 match reader.read(&mut buffer) {
                     Ok(0) | Err(_) => break,
                     Ok(read) => {
+                        flow_control.record_sent(read);
                         if data_events.unbounded_send(PtyEvent::Data(buffer[..read].to_vec())).is_err() {
+                            break;
+                        }
+                        if !flow_control.wait_if_paused() {
                             break;
                         }
                     }
                 }
             }
+            flow_control.close();
         })?;
         std::thread::Builder::new().name("pty-wait".into()).spawn(move || {
             let mut child = child;
             let code = child.wait().ok().and_then(|status| status.code());
-            // unixTerminal.ts emits exit once the pty socket closes, or after DESTROY_SOCKET_TIMEOUT_MS (200 ms).
-            let _ = read_finished.recv_timeout(std::time::Duration::from_millis(200));
+            // unixTerminal.ts emits exit once the pty socket closes, or after DESTROY_SOCKET_TIMEOUT_MS (200 ms). While
+            // flow control has the reader paused, keep waiting so the child's tail is read before the exit.
+            while read_finished.recv_timeout(std::time::Duration::from_millis(200)) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) && wait_flow.is_paused() {}
             let _ = events.unbounded_send(PtyEvent::Exit(code));
         })?;
         Ok(Pty { master, pid })

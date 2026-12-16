@@ -552,7 +552,7 @@ impl Workbench {
             false => notebook::working_copy_type_id(&view_type),
         };
         let meta = match uri_parts(&uri) {
-            Ok((scheme, path)) if scheme == "file" => super::backup_tracker::file_meta(&path, false),
+            Ok((scheme, path)) if scheme == "file" => super::backup_tracker::file_meta(&path, false, None),
             _ => None,
         };
         let done = self.lifecycle.backups.start_operation();

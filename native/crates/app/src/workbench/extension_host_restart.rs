@@ -1,6 +1,9 @@
 //! `workbench.action.restartExtensionHost` and the restart a profile switch needs (`stopExtensionHosts`, then
 //! `startExtensionHosts`): the host is told to terminate, what it registered in the workbench is disposed as each
-//! MainThread* `dispose` does, and a new host starts with the window's current extensions, settings and storage.
+//! MainThread* `dispose` does, and a new host starts with the window's current extensions, settings and storage. A host
+//! that crashes is started again the same way, up to the limit of `CrashTracker`.
+
+use std::time::{Duration, Instant};
 
 use crate::nls::localize_key;
 use config::configuration::Overrides;
@@ -20,7 +23,25 @@ use crate::commands::Outcome;
 use crate::extension_host_start::HostStart;
 use crate::main_thread::HostRequest;
 use crate::markers::ReadOptions;
+use crate::notifications::Severity;
 
+/// abstractExtensionService.ts `ExtensionHostCrashTracker`: the recent crashes of the window's extension hosts.
+#[derive(Default)]
+pub(super) struct CrashTracker {
+    recent: Vec<Instant>,
+}
+
+impl CrashTracker {
+    const TIME_LIMIT: Duration = Duration::from_secs(5 * 60);
+    const CRASH_LIMIT: usize = 3;
+
+    /// `registerCrash`, then `shouldAutomaticallyRestart`.
+    fn register_crash(&mut self, now: Instant) -> bool {
+        self.recent.retain(|crash| now.duration_since(*crash) <= Self::TIME_LIMIT);
+        self.recent.push(now);
+        self.recent.len() < Self::CRASH_LIMIT
+    }
+}
 
 impl Workbench {
     pub(super) fn register_extension_host_commands(&mut self) {
@@ -229,7 +250,8 @@ impl Workbench {
 
     /// abstractExtensionService.ts `_onExtensionHostCrashOrExit` of the current host: `_onExtensionHostCrashed` of a
     /// local process host and nativeExtensionService.ts `_onExtensionHostExit` both run `_doStopExtensionHosts` first,
-    /// which disposes what the host registered; then an extension development window closes. A host a restart
+    /// which disposes what the host registered; then an extension development window closes, and any other window
+    /// starts a host again or asks (`extension_host_crashed`). A host a restart
     /// replaced or `stop_extension_host` stopped does not count: upstream disposed its manager, which then fires no exit.
     /// The CLI extension-test branch of `_onExtensionHostExit` (`exit(code)`) is the session thread's own exit.
     pub fn extension_host_exited(&mut self, start: u32, window: &mut Window, cx: &mut Context<Self>) {
@@ -238,9 +260,35 @@ impl Workbench {
         }
         self.stop_extension_host(cx);
         if !self.extension_development {
-            return;
+            return self.extension_host_crashed(window, cx);
         }
         _ = self.execute_command("workbench.action.closeWindow", vec![], window, cx);
+    }
+
+    /// nativeExtensionService.ts `_onExtensionHostCrashed` once the crashed host is stopped: a new host starts, until the
+    /// third crash within 5 minutes asks first, with the choices of a built product.
+    fn extension_host_crashed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.extension_host_crashes.register_crash(cx.background_executor().now()) {
+            eprintln!("Automatically restarting the extension host.");
+            self.show_status("The extension host terminated unexpectedly. Restarting...".into(), Duration::from_secs(5), window, cx);
+            return self.start_extension_hosts(window, cx);
+        }
+        let message = "Extension host terminated unexpectedly 3 times within the last 5 minutes.";
+        let reply = self.prompt_notification(Severity::Error, message, &["Start Extension Bisect", "Restart Extension Host", "Learn More"]);
+        cx.spawn_in(window, async move |workbench, cx| {
+            let Ok(Ok(choice)) = reply.await else { return };
+            let _ = workbench.update_in(cx, |workbench, window, cx| match choice.as_u64() {
+                Some(0) => drop(workbench.execute_command("extension.bisect.start", Vec::new(), window, cx)),
+                Some(1) => {
+                    // `startExtensionHosts` stops a host that was started since, without the vetoes of the command.
+                    workbench.stop_extension_host(cx);
+                    workbench.start_extension_hosts(window, cx);
+                }
+                Some(2) => cx.open_url("https://aka.ms/vscode-extension-bisect"),
+                _ => {}
+            });
+        })
+        .detach();
     }
 
     /// The extension under development without its tests: a restarted host does not run them again.

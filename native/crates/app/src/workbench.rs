@@ -67,7 +67,7 @@ mod lifecycle;
 mod editor_commands;
 mod editor_menus;
 mod add_tab;
-mod editor_options;
+pub(crate) mod editor_options;
 mod side_by_side_editor;
 mod editor_type_picker;
 mod breadcrumbs;
@@ -169,6 +169,7 @@ mod zen_mode;
 mod activity;
 mod editor_progress;
 mod centered_layout;
+mod window_zoom;
 pub mod output_actions;
 mod output_view;
 mod view_filter;
@@ -391,6 +392,8 @@ pub struct Workbench {
     extension_locks: extension_locks::ExtensionLocks,
     /// The start of the host `stop_extension_host` last stopped, whose exit is expected.
     pub(crate) extension_host_stopped: Option<u32>,
+    /// The recent crashes of the window's extension hosts, which limit the automatic restarts.
+    extension_host_crashes: extension_host_restart::CrashTracker,
     /// How `open_window` runs this window's hosts; `None` in a workbench a test builds, whose restart starts no host.
     pub(crate) host_launch: Option<crate::extension_host_start::HostLaunch>,
     /// extensionsProposedApi.ts of this window, for the extensions a host restart scans again.
@@ -454,6 +457,8 @@ pub struct Workbench {
     fold_mouse_down: Option<(usize, bool)>,
     /// Window x of the text area, recorded at paint, to turn a click into a column.
     text_area_left: Rc<Cell<f32>>,
+    /// The traffic lights' last offset from the window's top left (`title_bar`), NaN before the first title bar.
+    traffic_light_offset: Cell<f32>,
     /// The text area's window bounds at paint, where content widgets that may overflow it lay out.
     text_area_bounds: Rc<Cell<gpui::Bounds<f32>>>,
     editor_message: editor_message::EditorMessages,
@@ -634,6 +639,8 @@ pub struct Workbench {
     activities: activity::Activities,
     editor_progress: editor_progress::EditorProgress,
     centered_layout: centered_layout::CenteredLayout,
+    /// This window's own `window.zoomLevel` (`IWindowState.zoomLevel`); `None` follows the setting.
+    pub(crate) zoom_level: Option<f64>,
     side_by_side_splits: side_by_side_editor::SideBySideSplits,
     editor_type_picker: editor_type_picker::EditorTypePicker,
     breadcrumbs: breadcrumbs::Breadcrumbs,
@@ -873,6 +880,7 @@ impl Workbench {
             extension_host_starts: 0,
             extension_locks: Default::default(),
             extension_host_stopped: None,
+            extension_host_crashes: Default::default(),
             host_launch: None,
             proposed_api: exthost::proposed_api::ProposedApi::unbuilt(),
             proxy_auth: proxy_auth::ProxyAuth::default(),
@@ -920,6 +928,7 @@ impl Workbench {
             find: find_widget::FindWidget::new(cx),
             fold_mouse_down: None,
             text_area_left: Rc::default(),
+            traffic_light_offset: Cell::new(f32::NAN),
             text_area_bounds: Rc::default(),
             editor_message: Default::default(),
             inspect_tokens: Default::default(),
@@ -1051,6 +1060,7 @@ impl Workbench {
             activities: Default::default(),
             editor_progress: Default::default(),
             centered_layout: Default::default(),
+            zoom_level: None,
             side_by_side_splits: Default::default(),
             editor_type_picker: Default::default(),
             breadcrumbs: breadcrumbs::Breadcrumbs::new(cx),
@@ -1143,6 +1153,7 @@ impl Workbench {
         workbench.register_zen_mode_actions();
         workbench.register_named_layouts_actions();
         workbench.register_centered_layout_actions();
+        workbench.register_window_zoom_commands();
         workbench.register_editor_group_actions();
         workbench.register_editor_quick_access_commands();
         workbench.register_editor_menu_commands();
@@ -1516,6 +1527,15 @@ impl Workbench {
         let background = self.theme.opaque_on_workbench(if active { "titleBar.activeBackground" } else { "titleBar.inactiveBackground" }).or_else(|| self.theme.opaque_on_workbench("titleBar.activeBackground"));
         let opacity = if active { 1. } else { 0.6 };
         let command_center_visible = !compact && self.setting("window.commandCenter") != Value::Bool(false);
+        // titlebarPart.ts `updateWindowControls`: the title bar's height times the zoom factor places the traffic lights
+        // (window.ts `getMacOSWindowControlsPosition`); they keep their size, as Electron's do.
+        if cfg!(target_os = "macos") && !auxiliary {
+            let button = if is_tahoe_or_newer() { 14. } else { 16. };
+            let offset = ((self.title_bar_height(compact) * window.zoom_factor() - button) / 2.).floor();
+            if self.traffic_light_offset.replace(offset) != offset {
+                window.set_traffic_light_position(point(px(offset + 1.), px(offset)));
+            }
+        }
         // Linux (title_bar_style.rs): a window without the desktop's title bar draws the window controls and moves
         // itself; one with it shows the window title there (titlebarPart.ts `createTitle`).
         let draws_frame = title_bar_style::draws_window_frame(window);
@@ -1525,7 +1545,7 @@ impl Workbench {
         // overlay (`native`) and the custom controls (`custom`) both draw minimize, maximize and close; the port draws
         // its own for both.
         let linux_controls = draws_frame
-            && !window.is_fullscreen()
+            && !crate::full_screen::is_full_screen(window)
             && (self.native_title_bar || !self.window_controls_hidden);
         let layout_control_enabled = self.setting("workbench.layoutControl.enabled") != Value::Bool(false);
         let disabled = self.color("disabledForeground");
@@ -1533,18 +1553,15 @@ impl Workbench {
             .id("command-center-center")
             .flex()
             .items_center()
-            // .command-center-center is 38vw wide plus its border (titlebarpart.css).
-            .w(px(viewport_width * 0.38 + 2.))
+            // Not upstream: the project's name alone, as Cursor's title bar, not a 38vw search box.
             .relative()
             .cursor_pointer()
             .h(px(24.))
-            .pl(px(8.))
-            .border_1()
+            .px(px(8.))
             .rounded(px(6.))
-            .bg(self.color(if self.command_center_debugging() { "commandCenter.debuggingBackground" } else { "commandCenter.background" }))
-            .border_color(self.color(if active { "commandCenter.border" } else { "commandCenter.inactiveBorder" }))
+            .when(self.command_center_debugging(), |center| center.bg(self.color("commandCenter.debuggingBackground")))
             .text_color(if active { self.color("commandCenter.foreground") } else { foreground })
-            .hover(|center| center.bg(self.color("commandCenter.activeBackground")).border_color(self.color("commandCenter.activeBorder")).text_color(self.color("commandCenter.activeForeground")))
+            .hover(|center| center.bg(self.color("commandCenter.activeBackground")).text_color(self.color("commandCenter.activeForeground")))
             .text_size(px(12.))
             // `.command-center-center.multiple`: 12px padding on each side, outside the 38vw; compact mode's toolbars
             // share the width (`flex: 1`) around commandCenterControl.ts's `circleSmallFilled` spacer.
@@ -1771,7 +1788,7 @@ impl Workbench {
             })
             // Linux: only a frameless window drags (Electron's app region does nothing under the desktop's title
             // bar), and not in full screen, where it has no frame.
-            .when(draws_frame && !window.is_fullscreen(), |bar| title_bar_style::drag_region(bar, &self.title_bar_press))
+            .when(draws_frame && !crate::full_screen::is_full_screen(window), |bar| title_bar_style::drag_region(bar, &self.title_bar_press))
             .on_mouse_down(MouseButton::Right, cx.listener(|workbench, event: &MouseDownEvent, window, cx| workbench.show_title_bar_context_menu(MenuId::TitleBarContext, event.position, window, cx)))
     }
 
@@ -2424,7 +2441,7 @@ impl Workbench {
     /// window-facing bottom corners are concentric with the window's: the window radius less its border and the bar's
     /// insets, `cornerRadius.small` at least.
     fn status_bar_edge_corners(&self, matches_shell: bool, window: &Window) -> Option<EdgeCorners> {
-        if !cfg!(target_os = "macos") || window.is_fullscreen() || self.compact_activity_bar_location().is_none() {
+        if !cfg!(target_os = "macos") || crate::full_screen::is_full_screen(window) || self.compact_activity_bar_location().is_none() {
             return None;
         }
         let border = if self.theme.color("window.activeBorder").is_some() { 1. } else { 0. };

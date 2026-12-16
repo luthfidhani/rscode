@@ -435,6 +435,10 @@ const WORKBENCH_MENUS: &[Row] = &[
     (MenuId::MenubarAppearanceMenu, Some(MenuId::EditorTabsBarShowTabsSubmenu), "", "Tab Bar", "3_workbench_layout_move", 10., Some("!inZenMode && !isSessionsWindow"), None),
     (MenuId::MenubarAppearanceMenu, Some(MenuId::EditorTabsBarShowTabsZenModeSubmenu), "", "Tab Bar", "3_workbench_layout_move", 10., Some("inZenMode"), None),
     (MenuId::MenubarAppearanceMenu, Some(MenuId::EditorActionsPositionSubmenu), "", "Editor Actions Position", "3_workbench_layout_move", 11., Some("!isSessionsWindow"), None),
+    // windowActions.ts
+    (MenuId::MenubarAppearanceMenu, None, "workbench.action.zoomIn", "&&Zoom In", "5_zoom", 1., None, None),
+    (MenuId::MenubarAppearanceMenu, None, "workbench.action.zoomOut", "&&Zoom Out", "5_zoom", 2., None, None),
+    (MenuId::MenubarAppearanceMenu, None, "workbench.action.zoomReset", "&&Reset Zoom", "5_zoom", 3., None, None),
     (MenuId::MenubarViewMenu, None, "workbench.view.explorer", "&&Explorer", "3_sidebar", 0., Some("viewContainer.workbench.view.explorer.enabled"), Some("viewContainer.workbench.view.explorer.enabled")),
     (MenuId::MenubarViewMenu, None, "workbench.view.search", "&&Search", "3_sidebar", 1., Some("workbench.view.search.active"), Some("workbench.view.search.active")),
     (MenuId::MenubarViewMenu, None, "workbench.view.scm", "Source &&Control", "3_sidebar", 2., Some("workbench.scm.active"), Some("workbench.scm.active")),

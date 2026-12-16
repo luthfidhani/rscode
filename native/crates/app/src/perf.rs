@@ -71,13 +71,14 @@ pub fn set_ext_host_marks(marks: &Value) {
 
 /// `$onDidActivateExtension(extensionId, codeLoadingTime, activateCallTime, activateResolvedTime, activationReason)`.
 pub fn extension_activated(args: &[Value]) {
-    let reason = &args[4];
+    let arg = |i: usize| args.get(i).unwrap_or(&Value::Null);
+    let reason = arg(4);
     ACTIVATIONS.lock().unwrap().push(Activation {
-        id: args[0]["value"].as_str().unwrap_or_default().to_owned(),
+        id: arg(0)["value"].as_str().unwrap_or_default().to_owned(),
         startup: reason["startup"] == true,
-        code_loading: args[1].as_f64().unwrap_or_default(),
-        activate_call: args[2].as_f64().unwrap_or_default(),
-        activate_resolved: args[3].as_f64().unwrap_or_default(),
+        code_loading: arg(1).as_f64().unwrap_or_default(),
+        activate_call: arg(2).as_f64().unwrap_or_default(),
+        activate_resolved: arg(3).as_f64().unwrap_or_default(),
         event: reason["activationEvent"].as_str().unwrap_or_default().to_owned(),
         by: reason["extensionId"]["value"].as_str().unwrap_or_default().to_owned(),
     });
@@ -90,13 +91,14 @@ pub fn activation(id: &str) -> Option<Activation> {
 
 /// `$onExtensionRuntimeError(extensionId, error)`: `addRuntimeError` with errors.ts `getErrorMessage`.
 pub fn extension_runtime_error(args: &[Value]) {
-    let error = &args[1];
+    let arg = |i: usize| args.get(i).unwrap_or(&Value::Null);
+    let error = arg(1);
     let message = match (error["message"].as_str().filter(|message| !message.is_empty()), error["stack"].as_str().filter(|stack| !stack.is_empty())) {
         (Some(message), _) => message.to_owned(),
         (None, Some(stack)) => stack.lines().next().unwrap_or_default().to_owned(),
         (None, None) => "Error".to_owned(),
     };
-    RUNTIME_ERRORS.lock().unwrap().push((args[0]["value"].as_str().unwrap_or_default().to_owned(), message));
+    RUNTIME_ERRORS.lock().unwrap().push((arg(0)["value"].as_str().unwrap_or_default().to_owned(), message));
 }
 
 /// `_handleExtensionPointMessage`: an extension point's message about the extension (`ExtensionStatus.addMessage`).
@@ -138,5 +140,12 @@ mod tests {
         let marks = super::performance_marks();
         let (_, ext_host) = marks.iter().find(|(source, _)| *source == "localExtHost").unwrap();
         assert_eq!(ext_host, &vec![("code/extHost/willConnectToRenderer".to_owned(), 12.5)]);
+    }
+
+    #[test]
+    fn short_perf_rpc_args_do_not_panic() {
+        super::set_ext_host_marks(&serde_json::Value::Null);
+        super::extension_activated(&[]);
+        super::extension_runtime_error(&[]);
     }
 }

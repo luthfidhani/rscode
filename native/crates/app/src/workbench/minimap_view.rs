@@ -148,18 +148,18 @@ pub(super) enum Autohide {
 
 /// `EditorLayoutInfoComputer` for the minimap: the text area's outer size, the gutter's width, the editor font's
 /// metrics and the view's line count.
-pub(super) fn minimap_info(outer_width: f32, outer_height: f32, content_left: f32, char_width: f32, line_height: f32, view_line_count: usize, pixel_ratio: f32, vertical_scrollbar_width: f32, options: MinimapOptions) -> MinimapLayoutInfo {
-    compute_minimap_layout(&layout_input(outer_width, outer_height, content_left, char_width, line_height, view_line_count, pixel_ratio, vertical_scrollbar_width, options))
+pub(super) fn minimap_info(outer_width: f32, outer_height: f32, content_left: f32, char_width: f32, line_height: f32, view_line_count: usize, pixel_ratio: f32, vertical_scrollbar_width: f32, scroll_beyond_last_line: bool, options: MinimapOptions) -> MinimapLayoutInfo {
+    compute_minimap_layout(&layout_input(outer_width, outer_height, content_left, char_width, line_height, view_line_count, pixel_ratio, vertical_scrollbar_width, scroll_beyond_last_line, options))
 }
 
-fn layout_input(outer_width: f32, outer_height: f32, content_left: f32, char_width: f32, line_height: f32, view_line_count: usize, pixel_ratio: f32, vertical_scrollbar_width: f32, options: MinimapOptions) -> MinimapLayoutInput {
+fn layout_input(outer_width: f32, outer_height: f32, content_left: f32, char_width: f32, line_height: f32, view_line_count: usize, pixel_ratio: f32, vertical_scrollbar_width: f32, scroll_beyond_last_line: bool, options: MinimapOptions) -> MinimapLayoutInput {
     MinimapLayoutInput {
         outer_width: outer_width as f64,
         outer_height: outer_height as f64,
         line_height: line_height as f64,
         typical_halfwidth_character_width: char_width as f64,
         pixel_ratio: pixel_ratio as f64,
-        scroll_beyond_last_line: true,
+        scroll_beyond_last_line,
         padding_top: 0.,
         padding_bottom: 0.,
         vertical_scrollbar_width: vertical_scrollbar_width as f64,
@@ -171,7 +171,7 @@ fn layout_input(outer_width: f32, outer_height: f32, content_left: f32, char_wid
 
 /// `MinimapSamplingState.compute` for the editor's view lines from `old`; only the heights count, the widths are 0.
 fn minimap_sampling(editor: &OpenEditor, viewport: Viewport, pixel_ratio: f64, options: MinimapOptions, old: Option<&MinimapSampling>) -> MinimapSampling {
-    let input = layout_input(0., viewport.height, 0., viewport.char_width, viewport.line_height, editor.view_line_count(), pixel_ratio as f32, viewport.vertical_scrollbar_width, options);
+    let input = layout_input(0., viewport.height, 0., viewport.char_width, viewport.line_height, editor.view_line_count(), pixel_ratio as f32, viewport.vertical_scrollbar_width, viewport.scroll_beyond_last_line, options);
     MinimapSampling::compute(editor.view_line_count(), contained_minimap_line_count(&input).minimap_line_count as usize, old)
 }
 
@@ -310,7 +310,9 @@ impl Workbench {
         let opacity = if settings.slider_always { 1. } else { self.minimap.slider.opacity(now, SLIDER_TRANSITION) };
         let minimap_opacity = if settings.autohide == Autohide::None { 1. } else { self.minimap.autohide.opacity(now, AUTOHIDE_TRANSITION) };
         // `.minimap-autohide-scroll` takes pointer events only while `active`.
-        let takes_pointer = settings.autohide != Autohide::Scroll || self.minimap.active.is_some();
+        // editorDropTarget.ts: while a tab or a file is dragged, the group's drop overlay lies over the whole editor,
+        // minimap included, so a drop over the minimap still splits the group.
+        let takes_pointer = (settings.autohide != Autohide::Scroll || self.minimap.active.is_some()) && !cx.has_active_drag();
         let dragging = self.minimap.drag.is_some();
         let slider_color = |key: &str| self.color(key);
         let (slider, slider_hover, slider_active) = (slider_color("minimapSlider.background"), slider_color("minimapSlider.hoverBackground"), slider_color("minimapSlider.activeBackground"));
@@ -428,7 +430,8 @@ impl Workbench {
             minimap_height: viewport.height as f64,
             padding_top: 0.,
             padding_bottom: 0.,
-            scroll_beyond_last_line: true,
+            // Same effective flag as `Editor::scroll_height` and the overview ruler.
+            scroll_beyond_last_line: viewport.scroll_beyond_last_line,
         };
         let previous = self.minimap.rendered.get().filter(|(model_id, _)| *model_id == editor.model_id).map(|(_, layout)| layout);
         let (mut first_line, mut line_count) = (editor.visible_lines(viewport).start + 1, editor.view_line_count());

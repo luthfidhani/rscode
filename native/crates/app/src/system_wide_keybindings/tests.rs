@@ -316,3 +316,38 @@ fn a_hot_key_is_held_once_system_wide_and_freed_when_dropped() {
     assert!(second.register(&k));
     assert_eq!(second.accelerator(2), Some("Ctrl+Alt+Shift+F9"));
 }
+
+#[test]
+fn merges_keybindings_across_windows_and_unregisters_on_window_close() {
+    let mut service = GlobalShortcuts::new(FakeGlobalShortcut::default());
+    service.update_window(1, vec![binding("Control+Cmd+A", "a.one"), binding("Control+Cmd+B", "b.one")]);
+    service.update_window(2, vec![binding("Control+Cmd+B", "b.two"), binding("Control+Cmd+C", "c.two")]);
+    assert_eq!(service.registry.registered, ["Control+Cmd+A", "Control+Cmd+B", "Control+Cmd+C"]);
+
+    service.update_window(2, vec![binding("Control+Cmd+C", "c.two")]);
+    assert_eq!(service.registry.registered, ["Control+Cmd+A", "Control+Cmd+B", "Control+Cmd+C"]);
+    assert!(service.registry.unregister_calls.is_empty());
+
+    service.remove_window(1);
+    assert_eq!(service.registry.registered, ["Control+Cmd+C"]);
+    let mut unregister_calls = service.registry.unregister_calls.clone();
+    unregister_calls.sort();
+    assert_eq!(unregister_calls, ["Control+Cmd+A", "Control+Cmd+B"]);
+}
+
+#[test]
+fn routes_press_to_last_active_owner_of_the_accelerator() {
+    let mut service = GlobalShortcuts::new(FakeGlobalShortcut::default());
+    service.update_window(1, vec![binding("Control+Cmd+A", "a.one"), binding("Control+Cmd+B", "b.one")]);
+    service.update_window(2, vec![binding("Control+Cmd+B", "b.two"), binding("Control+Cmd+C", "c.two")]);
+
+    service.note_window_activated(2);
+    assert_eq!(service.target_for_accelerator("Control+Cmd+B", &[1, 2]).map(|(owner, c)| (owner, c.command.as_str())), Some((2, "b.two")));
+    assert_eq!(service.target_for_accelerator("Control+Cmd+A", &[1, 2]).map(|(owner, c)| (owner, c.command.as_str())), Some((1, "a.one")));
+
+    service.note_window_activated(1);
+    assert_eq!(service.target_for_accelerator("Control+Cmd+B", &[1, 2]).map(|(owner, c)| (owner, c.command.as_str())), Some((1, "b.one")));
+
+    service.remove_window(1);
+    assert_eq!(service.target_for_accelerator("Control+Cmd+B", &[2]).map(|(owner, c)| (owner, c.command.as_str())), Some((2, "b.two")));
+}

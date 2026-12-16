@@ -402,14 +402,21 @@ pub trait Visitor {
 
 /// `visit(text, visitor, options)`. Returns false when the text holds no value.
 pub fn visit(text: &str, visitor: &mut dyn Visitor, options: ParseOptions) -> bool {
-    let mut parser = Parser { scanner: Scanner::new(text, false), visitor, options };
+    let mut parser = Parser { scanner: Scanner::new(text, false), visitor, options, depth: 0 };
     parser.run()
 }
+
+/// Upstream json.ts recurses too, but on V8 an over-deep file throws a RangeError the config layer swallows; a Rust
+/// stack overflow aborts the process instead, so a deeply nested settings or workspace file would crash on open. The
+/// parser caps nesting and records a parse error past the bound, so the file is treated as invalid, not fatal (#819).
+/// 128 matches serde_json's recursion limit, which already guards package.json and extensions.json.
+const MAX_DEPTH: usize = 128;
 
 struct Parser<'a, 'v> {
     scanner: Scanner<'a>,
     visitor: &'v mut dyn Visitor,
     options: ParseOptions,
+    depth: usize,
 }
 
 impl Parser<'_, '_> {
@@ -591,7 +598,13 @@ impl Parser<'_, '_> {
     }
 
     fn parse_value(&mut self) -> bool {
-        match self.token() {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            self.depth -= 1;
+            self.error(ParseErrorCode::ValueExpected, &[], &[]);
+            return false;
+        }
+        let parsed = match self.token() {
             SyntaxKind::OpenBracketToken => self.parse_array(),
             SyntaxKind::OpenBraceToken => self.parse_object(),
             SyntaxKind::StringLiteral => {
@@ -599,7 +612,9 @@ impl Parser<'_, '_> {
                 true
             }
             _ => self.parse_literal(),
-        }
+        };
+        self.depth -= 1;
+        parsed
     }
 
     fn run(&mut self) -> bool {
@@ -1020,6 +1035,17 @@ mod tests {
         assert_valid("[ [],  [ [] ]]", json!([[], [[]]]), default);
         assert_valid("[ 1, 2, 3 ]", json!([1, 2, 3]), default);
         assert_valid(r#"[ { "a": null } ]"#, json!([{ "a": null }]), default);
+    }
+
+    #[test]
+    fn nesting_past_the_cap_is_a_recoverable_error_not_a_stack_overflow() {
+        // A malicious settings or workspace file nested far past any real config must become a parse error, not an
+        // uncatchable stack overflow that crashes the editor on open (#819).
+        let depth = super::MAX_DEPTH + 50;
+        let text = format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+        let mut errors = Vec::new();
+        let _ = parse(&text, &mut errors, ParseOptions::default());
+        assert!(!errors.is_empty(), "over-deep nesting should record a parse error");
     }
 
     #[test]

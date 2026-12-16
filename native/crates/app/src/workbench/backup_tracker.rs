@@ -183,6 +183,11 @@ impl Workbench {
                 }
             }
             self.update_model(&scheme, &model_path, &String::from_utf8_lossy(&backup.content), false, cx);
+            // `resolveFromBackup`: the model keeps the stat its backup was taken from, not today's file, so a save over a
+            // file changed on disk since then fails with `FILE_MODIFIED_SINCE`.
+            if let Some(stat) = backup.meta.as_ref().and_then(meta_stat) {
+                self.text_files.stats.insert((scheme.clone(), model_path.clone()), stat);
+            }
             if scheme == "file" && backup.meta.as_ref().is_some_and(|meta| meta["orphaned"] == true) {
                 self.text_files.orphaned.insert(model_path.clone());
             }
@@ -323,7 +328,9 @@ impl Workbench {
         let Some(home) = self.lifecycle.backups.home.clone() else { return true };
         let Some(model) = self.editors.model(&key.0, &key.1).filter(|model| model.is_dirty()) else { return true };
         let resource = model_uri(model);
-        let meta = (key.0 == "file").then(|| file_meta(&key.1, self.text_files.orphaned.contains(&key.1))).flatten();
+        // `lastResolvedFileStat`: the stat the text was read with, so a restore can still see a later change on disk.
+        let resolved = self.text_files.stats.get(key).copied();
+        let meta = (key.0 == "file").then(|| file_meta(&key.1, self.text_files.orphaned.contains(&key.1), resolved)).flatten();
         let content = model.document().lines.join(model.document().eol);
         let version = model.alternative_version_id();
         match backups::write(&home, &resource, "", meta.as_ref(), content.as_bytes()) {
@@ -460,11 +467,18 @@ fn model_uri(model: &OpenEditor) -> Uri {
 }
 
 /// textFileEditorModel.ts `backup` meta: the file's `mtime`, `ctime`, `size`, `etag` and whether it is orphaned.
-pub(super) fn file_meta(path: &Path, orphaned: bool) -> Option<Value> {
+/// `resolved` is the model's last resolved stat (`lastResolvedFileStat`); without one, the file's stat today.
+pub(super) fn file_meta(path: &Path, orphaned: bool, resolved: Option<(SystemTime, u64)>) -> Option<Value> {
     let metadata = std::fs::metadata(path).ok()?;
     let millis = |time: std::io::Result<SystemTime>| time.ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok()).map_or(0, |since| since.as_millis() as u64);
-    let (mtime, ctime, size) = (millis(metadata.modified()), millis(metadata.created()), metadata.len());
+    let (mtime, size) = resolved.map_or((millis(metadata.modified()), metadata.len()), |(mtime, size)| (millis(Ok(mtime)), size));
+    let ctime = millis(metadata.created());
     Some(json!({ "mtime": mtime, "ctime": ctime, "size": size, "etag": etag(mtime, size), "orphaned": orphaned }))
+}
+
+/// The `(mtime, size)` a backup's meta recorded, as the stat a model keeps.
+fn meta_stat(meta: &Value) -> Option<(SystemTime, u64)> {
+    Some((UNIX_EPOCH + Duration::from_millis(meta["mtime"].as_u64()?), meta["size"].as_u64()?))
 }
 
 /// files.ts `etag`: `mtime.toString(29) + size.toString(31)`.

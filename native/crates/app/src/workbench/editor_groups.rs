@@ -235,6 +235,16 @@ impl Workbench {
                 Outcome::done()
             });
         }
+        // editorActions.ts `OpenLastEditorInGroup`: the active group's last editor in tab order.
+        self.commands.register("workbench.action.lastEditorInGroup", |workbench, _, window, cx| {
+            workbench.leave_panel_group();
+            if let Some(last) = workbench.editors.editors.len().checked_sub(1) {
+                workbench.editors.activate(last);
+                workbench.editors_changed(cx);
+                window.focus(&workbench.editor_focus.clone(), cx);
+            }
+            Outcome::done()
+        });
         for (id, next) in [("workbench.action.focusNextGroup", true), ("workbench.action.focusPreviousGroup", false)] {
             self.commands.register(id, move |workbench, _, window, cx| {
                 workbench.leave_panel_group();

@@ -183,7 +183,8 @@ impl Workbench {
     /// `$createWebviewPanel`: the panel opens pinned in the group of its view column and, unless `preserveFocus`,
     /// takes the focus.
     fn create_webview_panel(&mut self, args: &[Value], window: &mut Window, cx: &mut Context<Self>) {
-        let (extension, handle, view_type, init, show) = (&args[0], args[1].as_str().unwrap_or_default(), args[2].as_str().unwrap_or_default(), &args[3], &args[4]);
+        let arg = |i: usize| args.get(i).unwrap_or(&Value::Null);
+        let (extension, handle, view_type, init, show) = (arg(0), arg(1).as_str().unwrap_or_default(), arg(2).as_str().unwrap_or_default(), arg(3), arg(4));
         // mainThreadWebviewPanels.ts opens the panel with `providedViewType: viewType`, the `providerId` of its resource:
         // an `editor/title` command gets that resource, and Claude Code opens another chat tab only when its path names
         // the view type (`claudeVSCodePanel`), refocusing the open one otherwise.

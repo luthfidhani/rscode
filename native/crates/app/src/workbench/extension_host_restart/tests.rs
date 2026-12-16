@@ -209,3 +209,82 @@ fn a_debug_session_vetoes_the_restart_until_confirmed(cx: &mut TestAppContext) {
     answer(0, ("Erweiterungen neu starten?", Some("Eine Debugsitzung läuft noch.")), cx);
     assert!(stopped());
 }
+
+/// The peer of the host the window starts next without being asked to, as `restart_silent_host` answers an asked one.
+fn next_silent_host(cx: &mut gpui::VisualTestContext, host_opened: &Receiver<(serde_json::Value, exthost::SilentPeer)>) -> Option<exthost::SilentPeer> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        cx.run_until_parked();
+        if let Ok((_, peer)) = host_opened.recv_timeout(Duration::from_millis(10)) {
+            return Some(peer);
+        }
+    }
+    None
+}
+
+/// The key of the prompt the crash past the limit shows, the only notification of the window.
+fn crash_prompt(workbench: &gpui::Entity<Workbench>, cx: &mut gpui::VisualTestContext) -> u64 {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let shown = loop {
+        cx.run_until_parked();
+        let shown: Vec<_> = workbench.read_with(cx, |workbench, _| workbench.notifications.model.items.iter().map(|item| (item.key, item.severity, item.message.raw.clone(), item.primary.iter().map(|action| action.label.clone()).collect::<Vec<_>>())).collect());
+        if !shown.is_empty() {
+            break shown;
+        }
+        assert!(Instant::now() < deadline, "the crash does not ask");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let [(key, severity, message, choices)] = &shown[..] else { panic!("one prompt, not {shown:?}") };
+    assert_eq!((*severity, message.as_str()), (crate::notifications::Severity::Error, "Extension host terminated unexpectedly 3 times within the last 5 minutes."));
+    assert_eq!(choices, &["Start Extension Bisect", "Restart Extension Host", "Learn More"]);
+    *key
+}
+
+/// nativeExtensionService.ts `_onExtensionHostCrashed`: a host that crashed is started again, with a status message.
+#[gpui::test]
+fn a_crashed_host_is_started_again(cx: &mut TestAppContext) {
+    let (workbench, cx, host_opened, dir) = silent_host_window(cx, "crashed");
+    let (_, peer) = restart_silent_host(&workbench, cx, &host_opened);
+    drop(peer);
+    let peer = next_silent_host(cx, &host_opened).expect("the crashed host is started again");
+    let status = |cx: &mut gpui::VisualTestContext| workbench.read_with(cx, |workbench, _| workbench.status_message.as_ref().map(|(message, _)| message.clone()));
+    assert_eq!(status(cx).as_deref(), Some("The extension host terminated unexpectedly. Restarting..."));
+    cx.executor().advance_clock(Duration::from_secs(5));
+    cx.run_until_parked();
+    assert_eq!(status(cx), None, "the message hides after 5 s");
+    assert!(workbench.read_with(cx, |workbench, _| workbench.notifications.model.items.is_empty()), "the first crash does not ask");
+    drop(peer);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// nativeExtensionService.ts `_onExtensionHostCrashed` past the limit of `ExtensionHostCrashTracker`: the third crash
+/// within 5 minutes leaves the window without a host and asks. Restart Extension Host starts one, whose crash asks again.
+#[gpui::test]
+fn the_third_crash_within_five_minutes_asks_before_a_restart(cx: &mut TestAppContext) {
+    let (workbench, cx, host_opened, dir) = silent_host_window(cx, "crash-limit");
+    let (_, peer) = restart_silent_host(&workbench, cx, &host_opened);
+    drop(peer);
+    for crash in 1..3 {
+        drop(next_silent_host(cx, &host_opened).unwrap_or_else(|| panic!("crash {crash} starts the host again")));
+    }
+    let key = crash_prompt(&workbench, cx);
+    assert_eq!(workbench.read_with(cx, |workbench, _| workbench.extension_host_starts), 3, "the third crash starts no host");
+    workbench.update_in(cx, |workbench, window, cx| workbench.run_notification_action(key, 1, window, cx));
+    drop(next_silent_host(cx, &host_opened).expect("Restart Extension Host starts a host"));
+    let key = crash_prompt(&workbench, cx);
+    workbench.update_in(cx, |workbench, window, cx| workbench.run_notification_action(key, 2, window, cx));
+    cx.run_until_parked();
+    assert_eq!(cx.opened_url().as_deref(), Some("https://aka.ms/vscode-extension-bisect"));
+    assert_eq!(workbench.read_with(cx, |workbench, _| workbench.extension_host_starts), 4, "Learn More starts no host");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// abstractExtensionService.ts `ExtensionHostCrashTracker`: crashes older than 5 minutes do not count.
+#[test]
+fn only_three_crashes_within_five_minutes_stop_the_automatic_restart() {
+    let mut tracker = super::CrashTracker::default();
+    let start = Instant::now();
+    let restarts = [0, 100, 299, 301, 600, 601].map(|seconds| tracker.register_crash(start + Duration::from_secs(seconds)));
+    // At 301 the crash at 0 is gone, at 600 only the one at 301 is left, and at 601 that one is 5 minutes old and counts.
+    assert_eq!(restarts, [true, true, false, false, true, false]);
+}
