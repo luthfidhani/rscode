@@ -306,6 +306,10 @@ impl Workbench {
             // window.ts `WindowMinimumSize`.
             let options = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), titlebar: Some(titlebar), app_owns_titlebar_drag: true, window_min_size: Some(size(px(400.), px(270.))), app_id: crate::product::linux_desktop_name(), icon: crate::app_icon::window_icon(), window_decorations, ..Default::default() };
             let opened = cx.open_window_sync(options, |window, cx| {
+                // window.zoomPerWindow off: an editor window opens at the window.zoomLevel setting too.
+                if let Some(level) = workbench.upgrade().and_then(|workbench| workbench.read(cx).editor_window_zoom_level()) {
+                    window.set_zoom_factor(crate::windows_state::zoom_level_to_factor(level));
+                }
                 let closing = workbench.clone();
                 window.on_window_should_close(cx, move |_, cx| {
                     let _ = closing.update(cx, |workbench, cx| {
@@ -576,6 +580,8 @@ impl Workbench {
             auxiliary.push(json!({
                 "state": state,
                 "bounds": { "x": value(bounds.origin.x), "y": value(bounds.origin.y), "width": value(bounds.size.width), "height": value(bounds.size.height) },
+                // shortcut: editor windows keep no zoom level of their own yet (window_zoom.rs); restore one here
+                // when editorparts.state carries it.
                 "zoomLevel": 0,
                 "compact": self.is_compact_part(*part),
             }));
@@ -668,7 +674,7 @@ impl Workbench {
                             forward(handle, PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, modifiers: event.modifiers, click_count: 1 }), cx);
                         }
                         None => {
-                            let screen = window.bounds().origin + event.position;
+                            let screen = window.bounds().origin + event.position * window.zoom_factor();
                             if let Ok(Some(dragged)) = dragged {
                                 cx.stop_propagation();
                                 let _ = released.update(cx, |workbench, cx| workbench.drop_tab_outside_windows(&dragged, screen, event.modifiers, window, cx));
@@ -695,7 +701,7 @@ impl Workbench {
             return;
         }
         self.editors.activate(dragged.index);
-        let bounds = new_window_bounds(window.bounds(), Some(screen - dragged.offset));
+        let bounds = new_window_bounds(window.bounds(), Some(screen - dragged.offset * window.zoom_factor()));
         self.transfer_to_new_window(Transfer::MoveEditor, bounds, cx);
     }
 }
@@ -710,12 +716,13 @@ fn outside(window: &Window, position: Point<Pixels>) -> bool {
 
 /// The app's frontmost other window under `position` of `window`, with the position in it.
 fn window_under(window: &Window, position: Point<Pixels>, cx: &mut App) -> Option<(AnyWindowHandle, Point<Pixels>)> {
-    let screen = window.bounds().origin + position;
+    // The dragged window's pixels become display pixels, then the target window's own pixels.
+    let screen = window.bounds().origin + position * window.zoom_factor();
     let own = window.window_handle();
     let stack = cx.window_stack().unwrap_or_else(|| cx.windows());
     stack.into_iter().filter(|handle| *handle != own).find_map(|handle| {
-        let bounds = handle.update(cx, |_, window, _| window.bounds()).ok()?;
-        bounds.contains(&screen).then(|| (handle, screen - bounds.origin))
+        let (bounds, zoom) = handle.update(cx, |_, window, _| (window.bounds(), window.zoom_factor())).ok()?;
+        bounds.contains(&screen).then(|| (handle, (screen - bounds.origin) * (1.0 / zoom)))
     })
 }
 

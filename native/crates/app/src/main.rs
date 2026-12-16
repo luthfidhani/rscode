@@ -596,6 +596,9 @@ pub(crate) fn open_window(request: WindowRequest, cx: &mut App) -> anyhow::Resul
     // Only a restored window of an exact restore asks for it; it must not take focus (windowImpl.ts `applyState`).
     let minimized = ui.is_some_and(|ui| ui.minimized);
     let ui = ui.or_else(|| windows_state::stored_ui_state(&user_data, &location, open_windows.is_empty(), cx).filter(|_| !extension_tests));
+    // windowImpl.ts `getZoomLevel`: the window's own level, else the `window.zoomLevel` setting.
+    let custom_zoom_level = ui.and_then(|ui| ui.zoom_level);
+    let zoom_level = custom_zoom_level.unwrap_or_else(|| windows_state::configured_zoom_level(&settings.lock().unwrap())).clamp(windows_state::MIN_ZOOM_LEVEL, windows_state::MAX_ZOOM_LEVEL);
     // windowsStateHandler.ts `doGetNewWindowState` for a window without a stored state: `window.newWindowDimensions`.
     let last_active = cx.window_stack().unwrap_or_else(|| cx.windows()).into_iter().find_map(|handle| handle.downcast::<Workbench>());
     let last_active_bounds = last_active.and_then(|handle| handle.update(cx, |_, window, _| window.window_bounds()).ok());
@@ -624,7 +627,9 @@ pub(crate) fn open_window(request: WindowRequest, cx: &mut App) -> anyhow::Resul
                 let (host_start, mut host) = HostStart::new(theme.kind, &languages);
                 host.configuration_scopes = development.is_some();
                 perf::mark("code/willCreateWorkbenchContributions/1");
+                window.set_zoom_factor(windows_state::zoom_level_to_factor(zoom_level));
                 let mut workbench = Workbench::new(theme, app_root.clone(), workspace.clone(), languages, settings.clone(), host, cx);
+                workbench.zoom_level = custom_zoom_level;
                 perf::mark("code/didCreateWorkbench");
                 perf::mark("code/didCreateWorkbenchContributions/2");
                 cx.observe_window_appearance(window, |workbench, _, cx| workbench.host_color_scheme_changed(cx)).detach();

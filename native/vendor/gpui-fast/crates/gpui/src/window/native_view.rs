@@ -320,6 +320,9 @@ impl Window {
     /// The native view that a mouse event at this position reaches, which is
     /// the one whose hitbox is hovered there, as [`Hitbox::is_hovered`] has it.
     pub(super) fn hit_test_native_view(&self, position: Point<Pixels>) -> Option<NativeViewId> {
+        // The platform reports the position in the display's logical pixels, while hitboxes and the
+        // scene are laid out in the window's own pixels, shrunk by the UI zoom factor.
+        let position = position * (1.0 / self.zoom_factor);
         let hit_test = self.rendered_frame.hit_test(position);
         let hovered = hit_test.ids.get(..hit_test.hover_hitbox_count)?;
         crate::fast::rounded_clip::hit_native_view(

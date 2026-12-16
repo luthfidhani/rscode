@@ -154,7 +154,7 @@ impl Workbench {
             };
             // windowImpl.ts `reload` resolves `config.workspace` after the vetoes: a workspace file saved by one counts.
             let workspace = workspace.as_ref().map(|workspace| workspace.file.clone().map_or_else(|| workspace.clone(), config::workspace::Workspace::from_file));
-            let request = WindowRequest { workspace, backup_folder, ui: Some(crate::windows_state::ui_state(window, cx)), profile, files, development, host_debug, no_recent_entry, ..WindowRequest::default() };
+            let request = WindowRequest { workspace, backup_folder, ui: Some(crate::windows_state::ui_state(window, workbench.zoom_level, cx)), profile, files, development, host_debug, no_recent_entry, ..WindowRequest::default() };
             workbench.lifecycle.window_closed = true;
             workbench.delete_wait_markers();
             workbench.remove_auxiliary_windows(cx);

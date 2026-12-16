@@ -163,7 +163,7 @@ impl Workbench {
 
     /// `toWindowState`.
     fn window_state(&self, window: &Window, cx: &App) -> WindowState {
-        WindowState::of(self.workspace(), self.lifecycle.backups.home.clone(), Some(windows_state::ui_state(window, cx)))
+        WindowState::of(self.workspace(), self.lifecycle.backups.home.clone(), Some(windows_state::ui_state(window, self.zoom_level, cx)))
     }
 
     /// `showSaveConfirm`: Save (Save All for more than one), Don't Save, Cancel; Don't Save without a dialog while

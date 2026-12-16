@@ -49,6 +49,8 @@ impl Native {
     /// cursor is the page's while the pointer is over it. A child view of GPUI's view, as `new` makes, shows GPUI's
     /// arrow there: GPUI's cursor rect covers the whole window.
     pub(super) fn element(window: &mut Window, cx: &mut App, resources: Rc<Resources>, url: String) -> Self {
+        // shortcut: a window zoom (window_zoom.rs) scales this element's frame but not the page, whose pageZoom
+        // stays 1; upgrade when the page takes the window's zoom factor, as Linux's GTK view does.
         let view = web_view(resources, url);
         // SAFETY: `view` is a live WKWebView, an NSView, made above and in no view hierarchy. GPUI retains it until the
         // last clone of the element drops; this file leaves its frame, hidden state and superview to GPUI then (`hide`,

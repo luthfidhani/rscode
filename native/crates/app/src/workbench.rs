@@ -169,6 +169,7 @@ mod zen_mode;
 mod activity;
 mod editor_progress;
 mod centered_layout;
+mod window_zoom;
 pub mod output_actions;
 mod output_view;
 mod view_filter;
@@ -634,6 +635,8 @@ pub struct Workbench {
     activities: activity::Activities,
     editor_progress: editor_progress::EditorProgress,
     centered_layout: centered_layout::CenteredLayout,
+    /// This window's own `window.zoomLevel` (`IWindowState.zoomLevel`); `None` follows the setting.
+    pub(crate) zoom_level: Option<f64>,
     side_by_side_splits: side_by_side_editor::SideBySideSplits,
     editor_type_picker: editor_type_picker::EditorTypePicker,
     breadcrumbs: breadcrumbs::Breadcrumbs,
@@ -1051,6 +1054,7 @@ impl Workbench {
             activities: Default::default(),
             editor_progress: Default::default(),
             centered_layout: Default::default(),
+            zoom_level: None,
             side_by_side_splits: Default::default(),
             editor_type_picker: Default::default(),
             breadcrumbs: breadcrumbs::Breadcrumbs::new(cx),
@@ -1143,6 +1147,7 @@ impl Workbench {
         workbench.register_zen_mode_actions();
         workbench.register_named_layouts_actions();
         workbench.register_centered_layout_actions();
+        workbench.register_window_zoom_commands();
         workbench.register_editor_group_actions();
         workbench.register_editor_quick_access_commands();
         workbench.register_editor_menu_commands();
