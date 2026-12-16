@@ -1640,10 +1640,6 @@ impl Workbench {
             (if self.is_part_visible(layout::Part::Panel) { "layout-panel" } else { "layout-panel-off" }, "Toggle Panel", "workbench.action.togglePanel"),
             (if self.is_part_visible(layout::Part::AuxiliaryBar) { "layout-sidebar-right" } else { "layout-sidebar-right-off" }, "Toggle Secondary Side Bar", "workbench.action.toggleAuxiliaryBar"),
         ];
-        // Not upstream: with the Command Center hidden, a search button opens what clicking it would (Antigravity's title bar).
-        if !compact && !command_center_visible {
-            layout_actions.push(("search", "Search", "workbench.action.quickOpenWithModes"));
-        }
         // windowActions.ts `DisableWindowAlwaysOnTopAction` (1.150.0, #349285): the main window shows it, order -1, only
         // while it is on top.
         if host::is_always_on_top(window) {
