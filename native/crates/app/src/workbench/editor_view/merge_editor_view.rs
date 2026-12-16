@@ -18,7 +18,7 @@ use crate::editor::{EditReason, OpenEditor, Position, TextDocument, VerticalReve
 use crate::menus::MenuAction;
 use crate::merge_editor::{DocumentRangeMap, Input, InputData, LAYOUT_KEY, Layout, LineEdit, MERGE_EDITOR_SCHEME, MergeInput, MergeModel, SHOW_NON_CONFLICTING_KEY, State, ViewZones, Zone, ZoneKind, ZoneOptions, text_edit, text_of};
 use crate::quick_input::{Entry, Item, Kind, QuickInput};
-use crate::workbench::editor_options::FONT_SIZE;
+use crate::workbench::editor_options::{FONT_LIGATURES, FONT_SIZE};
 use crate::workbench::host_requests::uri_parts;
 use crate::workbench::hover::{HoverContent, HoverOptions};
 
@@ -1153,6 +1153,7 @@ impl Workbench {
             .overflow_hidden()
             .font_family(metrics.font_family)
             .font_weight(metrics.font_weight)
+            .font_features(self.editor_option(editor, &FONT_LIGATURES))
             .text_size(px(metrics.font_size))
             .line_height(px(line_height))
             .bg(self.color("editor.background"))

@@ -1770,6 +1770,8 @@ impl Workbench {
             .overflow_hidden()
             .text_size(px(metrics.font_size))
             .font_weight(metrics.font_weight)
+            // domFontInfo.ts `applyFontInfo` on the deleted lines too: `editor.fontLigatures` as the text area's.
+            .when_some(model, |row, model| row.font_features(self.editor_option(model, &crate::workbench::editor_options::FONT_LIGATURES)))
             .line_height(px(metrics.line_height))
             .text_color(self.color("editor.foreground"))
             .bg(self.color("editor.background"))
