@@ -71,12 +71,12 @@ fn the_code_editor_draws_with_the_configured_font(cx: &mut gpui::TestAppContext)
 /// integer or nothing (1), the last of a tag winning; `normal` or a value CSS rejects keeps the font's own features.
 #[test]
 fn font_feature_settings_are_parsed_like_css() {
-    let features = |settings: &str| font_feature_settings(settings).tag_value_list().to_vec();
+    let features = |settings: &str| font_feature_settings(settings).tag_value_list().iter().map(|(tag, value)| (tag.to_string(), *value)).collect::<Vec<_>>();
     let tags = |list: &[(&str, u32)]| list.iter().map(|(tag, value)| (tag.to_string(), *value)).collect::<Vec<_>>();
     assert_eq!(features(r#""liga" off, "calt" off"#), tags(&[("liga", 0), ("calt", 0)]));
     assert_eq!(features("'calt' off, 'cv01'"), tags(&[("calt", 0), ("cv01", 1)]));
     assert_eq!(features(" 'ss01' 2,'zero' ON , 'ss01' Off "), tags(&[("zero", 1), ("ss01", 0)]));
-    assert_eq!(features("'a,bc', 'liga' 3"), tags(&[("a,bc", 1), ("liga", 3)]));
+    assert_eq!(features("'a,bc', 'liga' 3"), tags(&[("liga", 3)]), "GPUI's tags are four ASCII letters or digits");
     for rejected in ["normal", "", "liga", "'liga' maybe", "'liga' -1", "'liga' 1.5", "'ligature' on", "'liga' on,", "'liga"] {
         assert_eq!(features(rejected), [], "{rejected:?}");
     }
@@ -121,14 +121,14 @@ fn editor_font_ligatures_resolves_like_upstream(cx: &mut gpui::TestAppContext) {
                 workbench.update_setting("editor.fontLigatures", value.clone());
             }
             let editor = workbench.editors.active().unwrap();
-            assert_eq!(workbench.editor_option(editor, &FONT_LIGATURES).tag_value_list(), expected, "{setting:?}");
+            assert_eq!(workbench.editor_option(editor, &FONT_LIGATURES).tag_value_list().iter().map(|(tag, value)| (tag.to_string(), *value)).collect::<Vec<_>>(), expected, "{setting:?}");
         });
     }
     workbench.update(cx, |workbench, _| {
         workbench.update_setting("[plaintext]", serde_json::json!({ "editor.fontLigatures": "'ss02'" }));
         let editor = workbench.editors.active().unwrap();
-        assert_eq!(workbench.editor_option(editor, &FONT_LIGATURES).tag_value_list(), tags(&[("ss02", 1)]), "the language's block wins");
-        assert_eq!(workbench.global_editor_option(&FONT_LIGATURES).tag_value_list(), tags(&[("calt", 0), ("cv01", 1)]), "outside a code editor");
+        assert_eq!(workbench.editor_option(editor, &FONT_LIGATURES).tag_value_list().iter().map(|(tag, value)| (tag.to_string(), *value)).collect::<Vec<_>>(), tags(&[("ss02", 1)]), "the language's block wins");
+        assert_eq!(workbench.global_editor_option(&FONT_LIGATURES).tag_value_list().iter().map(|(tag, value)| (tag.to_string(), *value)).collect::<Vec<_>>(), tags(&[("calt", 0), ("cv01", 1)]), "outside a code editor");
     });
     std::fs::remove_dir_all(dir).unwrap();
 }

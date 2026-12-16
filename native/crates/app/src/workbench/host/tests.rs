@@ -291,7 +291,7 @@ fn always_on_top_toggles_the_context_key_on_linux(cx: &mut TestAppContext) {
 fn full_screen_states(workbench: &gpui::Entity<Workbench>, window: gpui::AnyWindowHandle, cx: &mut TestAppContext) -> (bool, bool, bool) {
     window
         .update(cx, |_, window, cx| {
-            let mut context = std::collections::HashMap::new();
+            let mut context = crate::contextkey::KeyContext::default();
             workbench.read(cx).host_context(window, &mut context);
             (window.is_fullscreen(), crate::full_screen::is_full_screen(window), context["isFullscreen"] == json!(true))
         })
