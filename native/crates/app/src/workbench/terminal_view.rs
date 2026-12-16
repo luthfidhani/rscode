@@ -10,6 +10,7 @@ mod tests;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures::StreamExt;
@@ -33,6 +34,7 @@ use crate::menus::{MenuAction, MenuId};
 use crate::quick_input::{Button, Entry, Event, Item, Kind, QuickInput, Severity};
 use crate::terminal::colors::TerminalColors;
 use crate::terminal::environment_collection::EnvironmentCollections;
+use crate::terminal::flow_control::FlowControl;
 use crate::terminal::keys::{self, KeyResult};
 use crate::terminal::mouse::{self, MouseAction};
 use crate::terminal::profiles::{self, Profile};
@@ -746,8 +748,8 @@ impl Workbench {
                 }
             }
         }
-        if let Some(receiver) = receiver {
-            self.pump_terminal_events(id, receiver, window, cx);
+        if let Some((receiver, flow_control)) = receiver {
+            self.pump_terminal_events(id, receiver, flow_control, window, cx);
         }
         self.terminal_opened(id, cx);
         self.start_title_poll(cx);
@@ -769,8 +771,8 @@ impl Workbench {
         if let Some(pid) = instance.pid {
             self.host.send("ExtHostTerminalService", "$acceptTerminalProcessId", vec![json!(id), json!(pid)]);
         }
-        if let Some(receiver) = receiver {
-            self.pump_terminal_events(id, receiver, window, cx);
+        if let Some((receiver, flow_control)) = receiver {
+            self.pump_terminal_events(id, receiver, flow_control, window, cx);
         }
         self.start_extension_terminal(id, cx);
         cx.notify();
@@ -910,9 +912,10 @@ impl Workbench {
     }
 
     /// The PTY's output reaches the instance in the order it was read; the exit follows the last read.
-    fn pump_terminal_events(&mut self, id: u32, mut receiver: UnboundedReceiver<PtyEvent>, window: &mut Window, cx: &mut Context<Self>) {
+    fn pump_terminal_events(&mut self, id: u32, mut receiver: UnboundedReceiver<PtyEvent>, flow_control: Arc<FlowControl>, window: &mut Window, cx: &mut Context<Self>) {
         // The pty-read thread would wake this task off the test scheduler's thread, which aborts `cargo test`.
         if cfg!(test) {
+            flow_control.close();
             return;
         }
         cx.spawn_in(window, async move |workbench, cx| {
@@ -920,7 +923,7 @@ impl Workbench {
             while let Some(first) = next {
                 let mut pending = None;
                 let events = pty_turn::ready(first, || receiver.try_recv().ok(), &mut pending);
-                let handled = workbench.update_in(cx, |workbench, window, cx| workbench.terminal_events(id, events, window, cx));
+                let handled = workbench.update_in(cx, |workbench, window, cx| workbench.terminal_events(id, events, &flow_control, window, cx));
                 if !matches!(handled, Ok(true)) {
                     break;
                 }
@@ -934,12 +937,14 @@ impl Workbench {
                     None => receiver.next().await,
                 };
             }
+            flow_control.close();
         })
         .detach();
     }
 
-    /// Returns false once the instance is gone.
-    fn terminal_events(&mut self, id: u32, events: impl Iterator<Item = PtyEvent>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    /// Returns false once the instance is gone or the process exited. Each packet is acknowledged as it is parsed;
+    /// once this returns false the pump closes the flow control, which wakes the reader.
+    fn terminal_events(&mut self, id: u32, events: impl Iterator<Item = PtyEvent>, flow_control: &FlowControl, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.terminal_view.instance(id).is_none() {
             return false;
         }
@@ -950,6 +955,7 @@ impl Workbench {
             match event {
                 PtyEvent::Data(bytes) => {
                     let (changed, redraw) = self.apply_terminal_data(id, &bytes, &colors, &auto_replies, window, cx);
+                    flow_control.ack(bytes.len());
                     redraw_all |= redraw;
                     if changed {
                         self.sync_terminal_suggest(id, window, cx);

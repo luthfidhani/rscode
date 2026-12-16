@@ -16,6 +16,7 @@ pub mod prompt_input;
 pub mod quick_fix;
 pub mod environment_collection;
 pub mod fixed_dims;
+pub mod flow_control;
 pub mod history;
 pub mod sticky_scroll;
 pub mod marks;
@@ -30,6 +31,7 @@ pub mod skip_shell;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use base64::Engine;
@@ -37,6 +39,7 @@ use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use ghostty_vt::{Column, Config, DefaultColors, Line, Point, Rgb, Scroll, SelectionType, Side, Term, TermMode};
 use serde_json::json;
 
+use self::flow_control::FlowControl;
 use self::pty::{Pty, PtyEvent};
 use self::shell_integration::{BufferPoint, ShellEvent, ShellIntegration};
 
@@ -68,6 +71,8 @@ pub struct TerminalInstance {
     pub launch: ShellLaunchConfig,
     pub term: Term,
     pty: Option<Pty>,
+    /// Pauses the PTY reader while parsed bytes pile up; closed when this terminal's process ends or it is dropped.
+    flow_control: Option<Arc<FlowControl>>,
     pub pid: Option<i32>,
     /// When the instance was created; the resize overlay waits a second after it.
     pub started: Instant,
@@ -139,6 +144,12 @@ pub struct TerminalInstance {
     pub cursor_initialized: bool,
 }
 
+impl Drop for TerminalInstance {
+    fn drop(&mut self) {
+        self.close_flow_control();
+    }
+}
+
 /// `ITerminalStatus`; `severity` counts as `Severity` does: 0 ignore, 1 info, 2 warning, 3 error.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TerminalStatus {
@@ -184,7 +195,7 @@ pub struct Processed {
 const ERROR_LAUNCH_THRESHOLD: Duration = Duration::from_millis(500);
 
 impl TerminalInstance {
-    pub fn new(id: u32, launch: ShellLaunchConfig, cols: u16, rows: u16, config: Config) -> (Self, Option<UnboundedReceiver<PtyEvent>>) {
+    pub fn new(id: u32, launch: ShellLaunchConfig, cols: u16, rows: u16, config: Config) -> (Self, Option<(UnboundedReceiver<PtyEvent>, Arc<FlowControl>)>) {
         let term = Term::new(cols, rows, config);
         // terminalInstance.ts `_updateTitleProperties`: on Windows `path.win32.parse(title).name`, without `.exe`.
         let name = if cfg!(windows) { launch.executable.file_stem() } else { launch.executable.file_name() };
@@ -195,6 +206,7 @@ impl TerminalInstance {
             launch,
             term,
             pty: None,
+            flow_control: None,
             pid: None,
             user_title: None,
             user_icon: None,
@@ -239,20 +251,24 @@ impl TerminalInstance {
     }
 
     /// The launch's process in a PTY; an extension pty has none.
-    fn spawn(&mut self, cols: u16, rows: u16, conpty_inherit_cursor: bool) -> Option<UnboundedReceiver<PtyEvent>> {
+    fn spawn(&mut self, cols: u16, rows: u16, conpty_inherit_cursor: bool) -> Option<(UnboundedReceiver<PtyEvent>, Arc<FlowControl>)> {
+        self.close_flow_control();
         if self.launch.extension_pty {
             return None;
         }
         let (sender, receiver) = unbounded();
+        let flow_control = FlowControl::new();
         let launch = &self.launch;
-        match Pty::spawn(&launch.executable, &launch.args, &launch.cwd, &launch.env, cols, rows, conpty_inherit_cursor, sender) {
+        match Pty::spawn(&launch.executable, &launch.args, &launch.cwd, &launch.env, cols, rows, conpty_inherit_cursor, sender, flow_control.clone()) {
             Ok(pty) => {
                 self.pid = Some(pty.pid);
                 self.pty = Some(pty);
                 self.shell_type = shell_type(&self.process_title);
-                Some(receiver)
+                self.flow_control = Some(flow_control.clone());
+                Some((receiver, flow_control))
             }
             Err(error) => {
+                flow_control.close();
                 // terminalProcess.ts `_validateCwd` and `_validateExecutable` messages before the spawn fails.
                 let message = crate::nls::localize_args("vs/workbench/contrib/terminal/browser/terminalInstance#launchFailed.errorMessage", "The terminal process failed to launch: {0}.", &[&format!("A native exception occurred during launch ({error})")]);
                 self.spawn_error = Some(message);
@@ -263,7 +279,7 @@ impl TerminalInstance {
 
     /// terminalInstance.ts `reuseTerminal`: the next process starts on a new line after `initial_text`, with input on
     /// again; the tab keeps its title and icon (`_staticTitle`, `_icon`) and shell integration its nonce.
-    pub fn reuse(&mut self, launch: ShellLaunchConfig, initial_text: &str, colors: &colors::TerminalColors) -> Option<UnboundedReceiver<PtyEvent>> {
+    pub fn reuse(&mut self, launch: ShellLaunchConfig, initial_text: &str, colors: &colors::TerminalColors) -> Option<(UnboundedReceiver<PtyEvent>, Arc<FlowControl>)> {
         self.process(b"\n\x1b[G", colors);
         self.process(initial_text.as_bytes(), colors);
         self.waiting_on_exit = false;
@@ -524,6 +540,7 @@ impl TerminalInstance {
 
     pub fn exited(&mut self, code: Option<i32>) {
         self.exit_code = Some(code);
+        self.close_flow_control();
         self.pty = None;
     }
 
@@ -627,7 +644,14 @@ impl TerminalInstance {
     /// `kill`: SIGHUP to the shell (node-pty `kill()`).
     pub fn kill(&mut self) {
         self.killed_by_user = true;
+        self.close_flow_control();
         self.pty = None;
+    }
+
+    fn close_flow_control(&mut self) {
+        if let Some(flow_control) = self.flow_control.take() {
+            flow_control.close();
+        }
     }
 
     /// terminalInstance.ts `parseExitResult`: the message of a non-zero exit, worded for a failed launch when the
