@@ -3,9 +3,9 @@
 //! weight from `editor.fontWeight` and its OpenType features from `editor.fontLigatures`.
 
 use std::collections::HashMap;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex};
 
-use gpui::{FontFeatures, FontWeight, Window, font};
+use gpui::{FontFeatureTag, FontFeatures, FontWeight, Window, font};
 
 use super::EDITOR_FONT;
 use crate::editor::OpenEditor;
@@ -174,8 +174,8 @@ pub(in crate::workbench) const FONT_LIGATURES_ON: &str = r#""liga" on, "calt" on
 /// `EditorFontLigatures.OFF` and `ON`, the value of every editor that leaves the setting a boolean, without a lock or a
 /// hash, as the text area reads it on each frame (docs/performance.md, rule 3).
 pub(in crate::workbench) fn font_feature_settings(settings: &str) -> FontFeatures {
-    static OFF: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures(Arc::new(parse_font_feature_settings(FONT_LIGATURES_OFF).unwrap_or_default())));
-    static ON: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures(Arc::new(parse_font_feature_settings(FONT_LIGATURES_ON).unwrap_or_default())));
+    static OFF: LazyLock<FontFeatures> = LazyLock::new(|| features(parse_font_feature_settings(FONT_LIGATURES_OFF).unwrap_or_default()));
+    static ON: LazyLock<FontFeatures> = LazyLock::new(|| features(parse_font_feature_settings(FONT_LIGATURES_ON).unwrap_or_default()));
     static PARSED: LazyLock<Mutex<HashMap<String, FontFeatures>>> = LazyLock::new(Mutex::default);
     match settings {
         FONT_LIGATURES_OFF => return OFF.clone(),
@@ -186,7 +186,7 @@ pub(in crate::workbench) fn font_feature_settings(settings: &str) -> FontFeature
     if let Some(features) = parsed.get(settings) {
         return features.clone();
     }
-    let features = FontFeatures(Arc::new(parse_font_feature_settings(settings).unwrap_or_default()));
+    let features = features(parse_font_feature_settings(settings).unwrap_or_default());
     parsed.insert(settings.to_owned(), features.clone());
     features
 }
@@ -223,3 +223,8 @@ fn parse_font_feature_settings(settings: &str) -> Option<Vec<(String, u32)>> {
 
 #[cfg(test)]
 mod tests;
+
+/// GPUI's feature list from parsed `font-feature-settings` pairs; a tag that is not four ASCII letters or digits is dropped.
+fn features(parsed: Vec<(String, u32)>) -> FontFeatures {
+    FontFeatures::new(parsed.into_iter().filter_map(|(tag, value)| Some((FontFeatureTag::new(<[u8; 4]>::try_from(tag.as_bytes()).ok()?)?, value))))
+}
