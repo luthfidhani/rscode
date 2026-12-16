@@ -149,10 +149,6 @@ fn translated_copy_path_keeps_its_accelerator_and_dispatches_the_same_command(cx
     use crate::menus::MenuId;
     use serde_json::json;
 
-/// The hide timer closes a submenu between two frames: the last frame's rows still take the pointer until the next one
-/// draws, so a move or a click on a row whose submenu, or whose place in it, is gone does nothing (rscode#716).
-#[gpui::test]
-fn the_rows_of_a_closed_submenu_ignore_the_pointer(cx: &mut TestAppContext) {
     let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
     let themes = scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap();
     let theme = load_theme(&[themes], "Dark Modern").unwrap();
@@ -186,6 +182,16 @@ fn the_rows_of_a_closed_submenu_ignore_the_pointer(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert_eq!(*calls.borrow(), [vec![json!("folder/{0}.txt")], vec![json!("folder/{0}.txt")]]);
+}
+
+/// The hide timer closes a submenu between two frames: the last frame's rows still take the pointer until the next one
+/// draws, so a move or a click on a row whose submenu, or whose place in it, is gone does nothing (rscode#716).
+#[gpui::test]
+fn the_rows_of_a_closed_submenu_ignore_the_pointer(cx: &mut TestAppContext) {
+    let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
+    let themes = scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap();
+    let theme = load_theme(&[themes], "Dark Modern").unwrap();
+    let (workbench, cx) = cx.add_window_view(|_, cx| Workbench::new(theme, app_root.clone(), None, Languages::new(&[]), crate::default_settings(), HostSync::new(std::sync::mpsc::channel().0), cx));
     let command = |id: &str| MenuAction::Command { id: id.into(), title: id.into(), enabled: true, checked: false, alt: None };
     let actions = vec![MenuAction::Submenu { title: "More".into(), actions: vec![command("port.first"), command("port.second")], checked: false }];
     for (remaining_levels, remaining_items) in [(1, 0), (2, 1)] {
